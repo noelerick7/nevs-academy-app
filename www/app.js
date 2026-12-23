@@ -1,8 +1,8 @@
 'use strict';
-/* NEVS DIGITAL ACADEMY v1.0.4 — lekòl anliy (Capacitor Android + web).
+/* NEVS DIGITAL ACADEMY v1.0.5 — lekòl anliy (Capacitor Android + web).
    Enskripsyon/koneksyon ak kòd email, kou videyo/dokiman, peman NatCash
    ak prèv foto, devwa, egzamen final, sètifika, panèl admin. UI an kreyòl. */
-const APP_VERSION = '1.0.4';
+const APP_VERSION = '1.0.5';
 const DEFAULT_SERVER_URL = 'https://nevs-academy-server.onrender.com';
 const LS = { token: 'nevsacademy_token', user: 'nevsacademy_user', server: 'nevsacademy_server', pending: 'nevsacademy_pending_auth' };
 
@@ -39,6 +39,8 @@ function normalizeSessionUser(user) {
   return u;
 }
 const isAdmin = () => !!(me && normalizeSessionUser(me.user).isAdmin);
+// 33257736 (admin) always lands directly on Admin; students land on Akèy.
+function landingPageForUser(user) { return normalizeSessionUser(user || {}).isAdmin ? 'admin' : 'home'; }
 /* [admin-identity-end] */
 const myName = () => { const u = (me && me.user) || {}; return [u.nom, u.prenom].filter(Boolean).join(' ') || u.name || ''; };
 
@@ -224,7 +226,8 @@ function backDecision(s) {
   if (s.overlayOpen) return 'close-overlay';
   if (s.authVisible) return s.codeStep ? 'auth-form' : 'exit';
   if (s.historyLength > 0) return 'history';
-  if (s.page !== 'home') return 'tab:home';
+  const root = s.rootPage || 'home';
+  if (s.page !== root) return 'tab:' + root;
   return 'exit';
 }
 /* [back-decision-end] */
@@ -238,7 +241,8 @@ function setupBackButton() {
       authVisible: !$('#screen-auth').classList.contains('hidden'),
       codeStep: !$('#auth-code').classList.contains('hidden'),
       historyLength: pageHistory.length,
-      page: currentPage
+      page: currentPage,
+      rootPage: isAdmin() ? 'admin' : 'home'
     });
     if (d === 'close-overlay') closeOverlay();
     else if (d === 'auth-form') showAuthForm();
@@ -1307,6 +1311,9 @@ async function enterApp() {
   // Show the cached owner session immediately (Admin tab + badge), then refresh /me.
   let cached = null; try { cached = JSON.parse(localStorage.getItem(LS.user) || 'null'); } catch (err) {}
   if (cached) applySessionUser(cached);
+  // Persistent/fresh owner session: open Admin immediately, never student home first.
+  pageHistory = [];
+  if (cached) showPage(landingPageForUser(cached), false);
   try {
     const data = await api('/me');
     applySessionUser(data.user || data, !!(data.isAdmin || (data.user && data.user.isAdmin)));
@@ -1316,9 +1323,9 @@ async function enterApp() {
   }
   renderProfile();
   pageHistory = [];
-  showPage('home', false);
+  showPage(landingPageForUser(me && me.user), false);
   try { await loadCourses(); } catch (e) { /* mesaj deja montre */ }
-  if (isAdmin()) loadAdminPayments().catch(() => {});
+  if (isAdmin()) { closeManage(); loadAdminPayments().catch(() => {}); }
 }
 
 function bindUI() {
@@ -1374,6 +1381,6 @@ function bindUI() {
 document.addEventListener('DOMContentLoaded', () => {
   bindUI();
   setupBackButton();
-  if (token) enterApp();       // sesyon ki rete : louvri dirèkteman sou Akèy
+  if (token) enterApp();       // sesyon ki rete : admin -> Admin, elèv -> Akèy
   else showAuth(pendingAuth ? pendingAuth.mode : 'register');
 });
