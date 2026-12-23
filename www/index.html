@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="ht">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>NEVS DIGITAL ACADEMY</title>
+<link rel="icon" type="image/png" href="logo.png">
+<link rel="apple-touch-icon" href="logo.png">
+<link rel="stylesheet" href="style.css">
+<script>try{if(localStorage.getItem('nevsacademy_token'))document.documentElement.classList.add('has-session')}catch(e){}</script>
+</head>
+<body>
+
+<!-- ============ AUTH : enskripsyon / koneksyon / kòd ============ -->
+<section id="screen-auth" class="screen">
+  <div class="auth-box">
+    <img class="logo" src="logo.png" alt="Logo NEVS DIGITAL ACADEMY">
+    <h1 class="brand">NEVS DIGITAL ACADEMY</h1>
+    <p class="tagline">Aprann. Pwogrese. Reyisi.</p>
+
+    <div id="auth-form">
+      <h2 id="auth-title">Enskripsyon</h2>
+      <div id="auth-register-fields">
+        <label>Non<input id="auth-nom" autocomplete="family-name" placeholder="Non ou"></label>
+        <label>Prenon<input id="auth-prenom" autocomplete="given-name" placeholder="Prenon ou"></label>
+      </div>
+      <label>Nimewo telefòn<input id="auth-phone" inputmode="tel" autocomplete="tel" placeholder="+509 ..."></label>
+      <label>Email<input id="auth-email" inputmode="email" autocomplete="email" placeholder="ou@egzanp.com"></label>
+      <p id="auth-error" class="error hidden"></p>
+      <button id="auth-submit" class="btn primary big">Enskri</button>
+      <button id="auth-toggle" class="btn ghost">Mwen gen kont deja</button>
+    </div>
+
+    <div id="auth-code" class="hidden">
+      <h2>Kòd verifikasyon</h2>
+      <p id="auth-code-msg">Nou voye yon kòd 6 chif sou email ou. Ekri l la :</p>
+      <input id="auth-code-input" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="------" class="code-input">
+      <p id="auth-code-error" class="error hidden"></p>
+      <button id="auth-verify" class="btn primary big">Verifye epi antre</button>
+      <button id="auth-resend" class="btn ghost">Voye kòd la ankò</button>
+      <button id="auth-back" class="btn ghost">Retounen</button>
+    </div>
+    <p class="version">NEVS DIGITAL ACADEMY v1.0.0</p>
+  </div>
+</section>
+
+<!-- ============ APP ============ -->
+<section id="screen-app" class="screen hidden">
+  <header id="topbar">
+    <img class="top-logo" src="logo.png" alt="">
+    <div class="top-titles">
+      <div class="top-brand">NEVS DIGITAL ACADEMY</div>
+      <div id="top-student" class="top-student"></div>
+    </div>
+    <button id="btn-refresh" class="icon-btn" aria-label="Aktyalize">⟳</button>
+  </header>
+
+  <main id="page-home" class="page">
+    <h2>Kou yo</h2>
+    <div id="home-courses" class="course-list"></div>
+    <p id="home-empty" class="center-msg hidden">Poko gen kou disponib. Retounen pita.</p>
+  </main>
+
+  <main id="page-mycourses" class="page hidden">
+    <h2>Kou mwen</h2>
+    <div id="my-courses" class="course-list"></div>
+    <p id="my-empty" class="center-msg hidden">Ou poko achte okenn kou. Ale nan Akèy pou w wè kou yo.</p>
+  </main>
+
+  <main id="page-course" class="page hidden">
+    <button id="course-back" class="btn ghost back-btn">← Retounen</button>
+    <div id="course-detail"></div>
+  </main>
+
+  <main id="page-admin" class="page hidden">
+    <h2>👑 Panèl Admin</h2>
+    <div class="admin-tabs">
+      <button data-admin-tab="courses" class="active">Kou yo</button>
+      <button data-admin-tab="payments">Peman <span id="admin-pay-badge" class="badge hidden"></span></button>
+    </div>
+    <div id="admin-tab-courses">
+      <div class="card">
+        <h3 id="admin-course-form-title">Kreye yon kou</h3>
+        <label>Tit kou a<input id="admin-course-title" placeholder="Egzanp : Enfòmatik debaz"></label>
+        <label>Pri (HTG)<input id="admin-course-price" inputmode="decimal" placeholder="Egzanp : 1500"></label>
+        <label>Deskripsyon<textarea id="admin-course-desc" rows="3" placeholder="Kisa elèv la ap aprann..."></textarea></label>
+        <p id="admin-course-error" class="error hidden"></p>
+        <div class="row">
+          <button id="admin-course-save" class="btn primary">Kreye kou a</button>
+          <button id="admin-course-cancel" class="btn hidden">Anile</button>
+        </div>
+      </div>
+      <div id="admin-courses" class="course-list"></div>
+    </div>
+    <div id="admin-tab-payments" class="hidden">
+      <h3>Peman an atant validasyon</h3>
+      <div id="admin-payments"></div>
+    </div>
+    <div id="admin-manage" class="hidden"></div>
+  </main>
+
+  <main id="page-profile" class="page hidden">
+    <h2>Pwofil / Paramèt</h2>
+    <div class="card profile-card">
+      <img class="profile-logo" src="logo.png" alt="">
+      <div>
+        <div id="profile-name" class="profile-name"></div>
+        <div id="profile-contact" class="muted"></div>
+        <div id="profile-role" class="muted"></div>
+      </div>
+    </div>
+    <div class="card">
+      <h3>Paramèt</h3>
+      <label>Adrès sèvè a<input id="settings-server" inputmode="url" placeholder="https://nevs-academy-server.onrender.com"></label>
+      <div class="row">
+        <button id="settings-save-server" class="btn">Sove sèvè a</button>
+        <button id="settings-reset-server" class="btn ghost">Remèt pa defo</button>
+      </div>
+      <p class="muted">Vèsyon app la : <b id="settings-version"></b></p>
+      <button id="settings-update" class="btn">Tcheke aktyalizasyon</button>
+      <p id="settings-update-msg" class="muted"></p>
+    </div>
+    <div class="card">
+      <button id="btn-logout" class="btn danger big">Dekonekte</button>
+      <button id="btn-delete-account" class="btn ghost danger-text">Efase kont mwen</button>
+    </div>
+  </main>
+
+  <nav id="bottom-nav">
+    <button data-nav="home" class="active"><span class="nav-ico">🏠</span>Akèy</button>
+    <button data-nav="mycourses"><span class="nav-ico">🎓</span>Kou mwen</button>
+    <button data-nav="admin" id="nav-admin" class="hidden"><span class="nav-ico">👑</span>Admin</button>
+    <button data-nav="profile"><span class="nav-ico">⚙️</span>Profil-Paramèt</button>
+  </nav>
+</section>
+
+<!-- Overlay : foto prèv / konfimasyon -->
+<div id="overlay" class="overlay hidden">
+  <div class="overlay-box">
+    <button id="overlay-close" class="icon-btn overlay-x" aria-label="Fèmen">✕</button>
+    <div id="overlay-content"></div>
+  </div>
+</div>
+
+<div id="toast" class="toast hidden"></div>
+<div id="busy" class="busy hidden"><div class="spinner"></div><p id="busy-msg">Tanpri tann...</p></div>
+
+<script src="app.js"></script>
+</body>
+</html>

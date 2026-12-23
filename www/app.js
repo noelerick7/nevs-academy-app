@@ -1,0 +1,1008 @@
+'use strict';
+/* NEVS DIGITAL ACADEMY v1.0.0 — lekòl anliy (Capacitor Android + web).
+   Enskripsyon/koneksyon ak kòd email, kou videyo/dokiman, peman NatCash
+   ak prèv foto, devwa, egzamen final, sètifika, panèl admin. UI an kreyòl. */
+const APP_VERSION = '1.0.0';
+const DEFAULT_SERVER_URL = 'https://nevs-academy-server.onrender.com';
+const LS = { token: 'nevsacademy_token', user: 'nevsacademy_user', server: 'nevsacademy_server', pending: 'nevsacademy_pending_auth' };
+
+const $ = s => document.querySelector(s);
+const $$ = s => [...document.querySelectorAll(s)];
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+let token = localStorage.getItem(LS.token) || '';
+let me = null;            // {user, isAdmin}
+let courses = [];
+let currentCourse = null; // detay kou ki louvri a
+let currentPage = 'home';
+let pageHistory = [];
+let authMode = 'register'; // 'register' | 'login'
+let pendingAuth = null;    // {mode, nom, prenom, phone, email} — rete sove si moun nan kite app la
+try { pendingAuth = JSON.parse(localStorage.getItem(LS.pending) || 'null'); } catch (e) { pendingAuth = null; }
+
+const serverUrl = () => (localStorage.getItem(LS.server) || DEFAULT_SERVER_URL).replace(/\/+$/, '');
+const isAdmin = () => !!(me && (me.isAdmin || (me.user && me.user.isAdmin)));
+const myName = () => { const u = (me && me.user) || {}; return [u.nom, u.prenom].filter(Boolean).join(' ') || u.name || ''; };
+
+/* ---------- mesaj / busy ---------- */
+let toastTimer = null;
+function toast(msg) {
+  const t = $('#toast'); t.textContent = msg; t.classList.remove('hidden');
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.add('hidden'), 3800);
+}
+function busy(on, msg) {
+  $('#busy').classList.toggle('hidden', !on);
+  if (msg) $('#busy-msg').textContent = msg;
+}
+function showError(el, msg) { el.textContent = msg || ''; el.classList.toggle('hidden', !msg); }
+
+/* Erè sèvè -> mesaj kreyòl klè (yon kont pa telefòn/email, kòd, elatriye). */
+function creoleError(err, fallback) {
+  const raw = String((err && (err.message || err.error)) || err || '');
+  const low = raw.toLowerCase();
+  if (/already|exists|duplicate|deja|dej[àa]|unique/.test(low) && /phone|telef|telf/.test(low))
+    return 'Nimewo telefòn sa a gen yon kont deja. Peze « Mwen gen kont deja » pou w konekte.';
+  if (/already|exists|duplicate|deja|dej[àa]|unique/.test(low) && /email|mail/.test(low))
+    return 'Email sa a gen yon kont deja. Peze « Mwen gen kont deja » pou w konekte.';
+  if (/already|exists|duplicate/.test(low)) return 'Kont sa a egziste deja. Peze « Mwen gen kont deja » pou w konekte.';
+  if (/code|kòd/.test(low) && /invalid|wrong|incorrect|pa bon|expire|expired/.test(low))
+    return 'Kòd la pa bon oswa li ekspire. Tcheke email ou epi reeseye, oswa mande yon nouvo kòd.';
+  if (/account_not_found|not found|pa jwenn|no account|aucun/.test(low)) return 'Nou pa jwenn kont sa a. Tcheke nimewo telefòn ak email la.';
+  if (/payment_already_pending/.test(low)) return 'Ou deja voye yon prèv peman pou kou sa a. Li an atant validasyon.';
+  if (/already_has_access/.test(low)) return 'Ou deja gen aksè nan kou sa a ✅';
+  if (/course_locked/.test(low)) return 'Kou sa a poko louvri pou ou. Peye l epi tann admin nan valide peman an.';
+  if (/too_many/.test(low)) return 'Twòp tantativ. Tann kèk minit epi reeseye.';
+  if (/invalid_phone/.test(low)) return 'Nimewo telefòn la pa valab. Egzanp : +509 3325 7736.';
+  if (/invalid_email/.test(low)) return 'Email la pa valab.';
+  if (/nom_prenom_required/.test(low)) return 'Ekri Non ou ak Prenon ou.';
+  if (/proof_must_be_image|invalid_or_too_large_proof/.test(low)) return 'Prèv peman an dwe yon foto (imaj) ki pa twò gwo. Chwazi yon lòt foto.';
+  if (/certificate_not_available/.test(low)) return 'Sètifika a ap disponib lè w pase egzamen final la.';
+  if (/unauthorized|login_required|admin_only|forbidden|401|403/.test(low)) return 'Sesyon an ekspire oswa ou pa gen dwa fè sa. Rekonekte.';
+  if (/too (large|big)|file_too_large|413/.test(low)) return 'Fichye a twò gwo. Eseye yon fichye ki pi piti.';
+  if (/failed to fetch|network|load failed/.test(low)) return 'Pa gen koneksyon ak sèvè a. Tcheke entènèt ou epi reeseye.';
+  // Kòd erè sèvè an anglè (snake_case) pa dwe parèt jan l ye a bay elèv la.
+  if (/^[a-z0-9_]+$/.test(raw)) return fallback || 'Gen yon pwoblèm. Reeseye ankò.';
+  return raw && raw.length < 180 ? raw : (fallback || 'Gen yon pwoblèm. Reeseye ankò.');
+}
+
+/* ---------- API ---------- */
+async function api(path, opts = {}) {
+  const headers = { 'Content-Type': 'application/json' };
+  if (token) headers.Authorization = 'Bearer ' + token;
+  let res;
+  try {
+    res = await fetch(serverUrl() + path, { method: opts.method || 'GET', headers, body: opts.body ? JSON.stringify(opts.body) : undefined });
+  } catch (e) { throw new Error('network'); }
+  let data = {};
+  try { data = await res.json(); } catch (e) { /* repons vid */ }
+  if (res.status === 401 && token && !path.startsWith('/auth/login') && !path.startsWith('/auth/register') && !path.startsWith('/auth/verify')) {
+    // Sesyon ekspire : retounen nan koneksyon (se pa bouton retou a ki fè sa).
+    clearSession(); showAuth('login');
+    throw new Error('unauthorized');
+  }
+  if (!res.ok || data.ok === false) throw new Error(data.error || data.message || ('Erè sèvè (' + res.status + ')'));
+  return data;
+}
+/* Upload ak pwogrè (videyo/dokiman/prèv) : XHR paske fetch pa bay pwogrè upload. */
+function apiUpload(path, body, onProgress) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', serverUrl() + path);
+    xhr.setRequestHeader('Content-Type', 'application/json');
+    if (token) xhr.setRequestHeader('Authorization', 'Bearer ' + token);
+    xhr.upload.onprogress = e => { if (e.lengthComputable && onProgress) onProgress(Math.round(e.loaded / e.total * 100)); };
+    xhr.onload = () => {
+      let data = {}; try { data = JSON.parse(xhr.responseText); } catch (e) {}
+      if (xhr.status >= 200 && xhr.status < 300 && data.ok !== false) resolve(data);
+      else reject(new Error(data.error || data.message || ('Erè sèvè (' + xhr.status + ')')));
+    };
+    xhr.onerror = () => reject(new Error('network'));
+    xhr.send(JSON.stringify(body));
+  });
+}
+/* Sèvè a bay lesson.streamUrl = '/media/<mediaId>' (oswa mediaId) — se pa id leson an.
+   Token an pase nan ?token= paske <video>/<iframe> pa ka voye header Authorization. */
+const mediaUrl = lesson => {
+  const rel = (lesson && lesson.streamUrl) || ('/media/' + encodeURIComponent((lesson && lesson.mediaId) || lesson || ''));
+  return serverUrl() + rel + '?token=' + encodeURIComponent(token);
+};
+const absUrl = rel => !rel ? '' : (/^https?:\/\//.test(rel) ? rel : serverUrl() + rel);
+
+function fileToBase64(file, onProgress) {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onprogress = e => { if (e.lengthComputable && onProgress) onProgress(Math.round(e.loaded / e.total * 50)); };
+    r.onload = () => resolve(String(r.result).split(',')[1] || '');
+    r.onerror = () => reject(new Error('Nou pa ka li fichye a.'));
+    r.readAsDataURL(file);
+  });
+}
+
+/* ---------- sesyon ---------- */
+function saveSession(tok, user) {
+  token = tok; localStorage.setItem(LS.token, tok);
+  if (user) localStorage.setItem(LS.user, JSON.stringify(user));
+}
+function clearSession() {
+  token = ''; me = null;
+  localStorage.removeItem(LS.token); localStorage.removeItem(LS.user);
+  document.documentElement.classList.remove('has-session');
+}
+
+/* ---------- navigasyon paj ---------- */
+const PAGES = ['home', 'mycourses', 'course', 'admin', 'profile'];
+function showPage(page, push = true) {
+  if (page === 'admin' && !isAdmin()) page = 'home';
+  if (push && page !== currentPage) pageHistory.push(currentPage);
+  currentPage = page;
+  PAGES.forEach(p => $('#page-' + p).classList.toggle('hidden', p !== page));
+  $$('#bottom-nav button').forEach(b => b.classList.toggle('active',
+    b.dataset.nav === page || (page === 'course' && b.dataset.nav === 'home')));
+  window.scrollTo(0, 0);
+}
+function goBackPage() {
+  const prev = pageHistory.pop();
+  showPage(prev && PAGES.includes(prev) ? prev : 'home', false);
+}
+
+/* [back-decision-start] */
+// Desizyon bouton retou telefòn nan (fonksyon pi, teste nan test-app.js) :
+// overlay -> fèmen l ; ekran kòd -> retounen fòmilè ; paj anndan -> paj anvan ;
+// onglè -> Akèy ; Akèy rasin -> soti nan app la. Li PA janm dekonekte moun nan.
+function backDecision(s) {
+  if (s.overlayOpen) return 'close-overlay';
+  if (s.authVisible) return s.codeStep ? 'auth-form' : 'exit';
+  if (s.historyLength > 0) return 'history';
+  if (s.page !== 'home') return 'tab:home';
+  return 'exit';
+}
+/* [back-decision-end] */
+
+function setupBackButton() {
+  const App = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App;
+  if (!App || !App.addListener) return;
+  App.addListener('backButton', () => {
+    const d = backDecision({
+      overlayOpen: !$('#overlay').classList.contains('hidden'),
+      authVisible: !$('#screen-auth').classList.contains('hidden'),
+      codeStep: !$('#auth-code').classList.contains('hidden'),
+      historyLength: pageHistory.length,
+      page: currentPage
+    });
+    if (d === 'close-overlay') closeOverlay();
+    else if (d === 'auth-form') showAuthForm();
+    else if (d === 'history') goBackPage();
+    else if (d.startsWith('tab:')) showPage(d.slice(4), false);
+    else if (App.exitApp) App.exitApp();
+  });
+}
+
+/* ---------- overlay ---------- */
+function openOverlay(html) { $('#overlay-content').innerHTML = html; $('#overlay').classList.remove('hidden'); }
+function closeOverlay() { $('#overlay').classList.add('hidden'); $('#overlay-content').innerHTML = ''; }
+
+/* ================= AUTH ================= */
+function showAuth(mode) {
+  $('#screen-app').classList.add('hidden');
+  $('#screen-auth').classList.remove('hidden');
+  authMode = mode || authMode;
+  // Si yon verifikasyon te an atant (moun nan te kite app la), remete ekran kòd la.
+  if (pendingAuth && pendingAuth.email) { showCodeStep(); return; }
+  showAuthForm();
+}
+function showAuthForm() {
+  $('#auth-code').classList.add('hidden');
+  $('#auth-form').classList.remove('hidden');
+  const reg = authMode === 'register';
+  $('#auth-title').textContent = reg ? 'Enskripsyon' : 'Koneksyon';
+  $('#auth-register-fields').classList.toggle('hidden', !reg);
+  $('#auth-submit').textContent = reg ? 'Enskri' : 'Konekte';
+  $('#auth-toggle').textContent = reg ? 'Mwen gen kont deja' : 'Mwen poko gen kont — Enskri';
+  showError($('#auth-error'), '');
+  const phone = $('#auth-phone');
+  if (!phone.value) phone.value = '+509 ';
+}
+function showCodeStep() {
+  $('#auth-form').classList.add('hidden');
+  $('#auth-code').classList.remove('hidden');
+  $('#auth-code-msg').textContent = 'Nou voye yon kòd 6 chif sou email ' + (pendingAuth.email || 'ou') + '. Ekri l la :';
+  showError($('#auth-code-error'), '');
+  $('#auth-code-input').value = '';
+}
+function readAuthForm() {
+  return {
+    nom: $('#auth-nom').value.trim(),
+    prenom: $('#auth-prenom').value.trim(),
+    phone: $('#auth-phone').value.replace(/[\s()-]/g, ''),
+    email: $('#auth-email').value.trim().toLowerCase()
+  };
+}
+async function submitAuth() {
+  const f = readAuthForm();
+  if (authMode === 'register' && (!f.nom || !f.prenom)) return showError($('#auth-error'), 'Ekri Non ou ak Prenon ou.');
+  if (!f.phone || f.phone === '+509' || f.phone.length < 8) return showError($('#auth-error'), 'Ekri nimewo telefòn ou (egzanp : +509 3325 7736).');
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(f.email)) return showError($('#auth-error'), 'Ekri yon email ki valab.');
+  busy(true, 'N ap voye kòd la sou email ou...');
+  try {
+    if (authMode === 'register') await api('/auth/register', { method: 'POST', body: f });
+    else await api('/auth/login', { method: 'POST', body: { identifier: f.email } });
+    pendingAuth = { mode: authMode, ...f };
+    localStorage.setItem(LS.pending, JSON.stringify(pendingAuth)); // rete si moun nan kite app la
+    showCodeStep();
+    toast('Kòd la voye sou email ou 📧');
+  } catch (e) { showError($('#auth-error'), creoleError(e)); }
+  finally { busy(false); }
+}
+async function verifyCode() {
+  const code = $('#auth-code-input').value.trim();
+  if (!/^\d{6}$/.test(code)) return showError($('#auth-code-error'), 'Kòd la dwe gen 6 chif.');
+  if (!pendingAuth) { showAuthForm(); return; }
+  busy(true, 'N ap verifye kòd la...');
+  try {
+    const path = pendingAuth.mode === 'register' ? '/auth/verify' : '/auth/login/verify';
+    const data = await api(path, { method: 'POST', body: { identifier: pendingAuth.email, code } });
+    if (!data.token) throw new Error('Sèvè a pa voye sesyon an. Reeseye.');
+    saveSession(data.token, data.user);
+    pendingAuth = null; localStorage.removeItem(LS.pending);
+    await enterApp();
+    toast('Byenvini nan NEVS DIGITAL ACADEMY 🎓');
+  } catch (e) { showError($('#auth-code-error'), creoleError(e)); }
+  finally { busy(false); }
+}
+async function resendCode() {
+  if (!pendingAuth) return showAuthForm();
+  busy(true, 'N ap revoye kòd la...');
+  try {
+    if (pendingAuth.mode === 'register')
+      await api('/auth/register', { method: 'POST', body: { nom: pendingAuth.nom, prenom: pendingAuth.prenom, phone: pendingAuth.phone, email: pendingAuth.email } });
+    else await api('/auth/login', { method: 'POST', body: { identifier: pendingAuth.email } });
+    toast('Nouvo kòd voye sou email ou 📧');
+  } catch (e) { showError($('#auth-code-error'), creoleError(e)); }
+  finally { busy(false); }
+}
+
+/* ================= KOU (elèv) ================= */
+function statusInfo(c) {
+  // Sèvè a : course.paymentStatus ('pending'|'approved'|'rejected'|null) + hasAccess/locked.
+  const s = String(c.paymentStatus || c.myStatus || c.status || '').toLowerCase();
+  if (['paid', 'approved', 'active', 'achete', 'peye', 'valide'].includes(s) || c.hasAccess || c.access)
+    return { key: 'paid', label: 'Achte ✓ Peye' };
+  if (['pending', 'an_atant', 'waiting'].includes(s)) return { key: 'pending', label: 'An atant validasyon' };
+  if (['rejected', 'rejte'].includes(s)) return { key: 'rejected', label: 'Peman rejte — reeseye' };
+  return { key: 'unpaid', label: 'Poko peye' };
+}
+const priceHTG = p => (Number(p) || 0).toLocaleString('fr-FR') + ' HTG';
+
+function courseCard(c, adminActions) {
+  const st = statusInfo(c);
+  return `<div class="course-card" data-course="${esc(c.id)}" role="button" tabindex="0">
+    ${c.coverUrl ? `<img class="course-cover" src="${esc(absUrl(c.coverUrl))}" alt="">` : ''}
+    <h3>${esc(c.title)}</h3>
+    <p>${esc(c.description || '')}</p>
+    <div class="course-meta"><span class="price">${priceHTG(c.priceHtg ?? c.price)}</span>
+    <span class="status ${st.key}">${st.label}</span></div>
+    ${adminActions || ''}
+  </div>`;
+}
+function renderCourses() {
+  $('#home-courses').innerHTML = courses.map(c => courseCard(c)).join('');
+  $('#home-empty').classList.toggle('hidden', courses.length > 0);
+  const mine = courses.filter(c => statusInfo(c).key !== 'unpaid');
+  $('#my-courses').innerHTML = mine.map(c => courseCard(c)).join('');
+  $('#my-empty').classList.toggle('hidden', mine.length > 0);
+  $$('#home-courses .course-card, #my-courses .course-card').forEach(el =>
+    el.addEventListener('click', () => openCourse(el.dataset.course)));
+}
+async function loadCourses() {
+  const data = await api('/courses');
+  courses = data.courses || data || [];
+  renderCourses();
+  if (isAdmin()) renderAdminCourses();
+}
+
+/* ---------- detay kou ---------- */
+async function openCourse(id) {
+  busy(true, 'N ap chaje kou a...');
+  try {
+    const data = await api('/courses/' + encodeURIComponent(id));
+    currentCourse = normalizeCourseDetail(data, id);
+    if (currentCourse.hasAccess) {
+      // Dènye nòt devwa/egzamen elèv la (sèvè : GET /my/submissions?courseId=)
+      try {
+        const mine = await api('/my/submissions?courseId=' + encodeURIComponent(id));
+        const subs = mine.submissions || [];
+        const latest = aid => subs.find(x => String(x.assessmentId) === String(aid)) || null;
+        if (currentCourse.devoir) currentCourse.devoirResult = latest(currentCourse.devoir.id);
+        if (currentCourse.exam) currentCourse.examResult = latest(currentCourse.exam.id);
+      } catch (e) { /* nòt yo pa anpeche kou a louvri */ }
+    }
+    renderCourseDetail();
+    showPage('course');
+  } catch (e) { toast(creoleError(e, 'Nou pa ka chaje kou a.')); }
+  finally { busy(false); }
+}
+function normalizeCourseDetail(data, id) {
+  const c = data.course || data;
+  // Sèvè a : {course, lessons, assessments:[{id,kind,title,passPercent,maxScore,questionCount}]}
+  // (assessments vid si kou a poko peye). Si admin nan kreye plizyè devwa/egzamen,
+  // app la montre dènye a ki kreye pou chak kalite.
+  const summaries = data.assessments || c.assessments || [];
+  const ofKind = kind => summaries.filter(a => a.kind === kind).pop() || null;
+  return {
+    ...c, id: c.id || id,
+    price: c.priceHtg ?? c.price,
+    lessons: data.lessons || c.lessons || [],
+    devoir: ofKind('devoir'),
+    exam: ofKind('exam'),
+    paymentStatus: c.paymentStatus ?? data.paymentStatus ?? null,
+    hasAccess: c.hasAccess ?? data.hasAccess ?? c.access ?? data.access,
+    locked: c.locked,
+    // Sèvè a pa bay nimewo NatCash la : tèks la mande elèv la mande admin nan.
+    natcashNumber: data.natcashNumber || c.natcashNumber || '',
+    paymentInstructions: data.paymentInstructions || c.paymentInstructions || '',
+    certificate: null,
+    devoirResult: null,
+    examResult: null
+  };
+}
+function renderCourseDetail() {
+  const c = currentCourse; if (!c) return;
+  const st = statusInfo(c);
+  let html = `<h2>${esc(c.title)}</h2><p class="muted">${esc(c.description || '')}</p>
+    <div class="course-meta"><span class="price">${priceHTG(c.priceHtg ?? c.price)}</span>
+    <span class="status ${st.key}">${st.label}</span></div>`;
+  if (st.key !== 'paid') html += paymentHtml(c, st);
+  else html += lessonsHtml(c) + assessmentHtml(c, 'devoir') + assessmentHtml(c, 'exam') + certificateHtml(c);
+  $('#course-detail').innerHTML = html;
+  bindCourseDetail(c, st);
+}
+
+function paymentHtml(c, st) {
+  if (st.key === 'pending') return `<div class="card"><h3>⏳ Peman an atant validasyon</h3>
+    <p>Nou resevwa prèv peman ou a. Admin nan ap verifye l. Depi li valide, leson yo ap louvri otomatikman.</p>
+    <button class="btn" id="pay-recheck">Tcheke ankò</button></div>`;
+  return `<div class="card"><h3>Peye kou a — ${priceHTG(c.priceHtg ?? c.price)}</h3>
+    <div class="natcash"><b>Peman NatCash</b>
+      ${c.natcashNumber
+        ? `<p>Voye <b>${priceHTG(c.priceHtg ?? c.price)}</b> sou nimewo NatCash sa a :</p><p class="num">${esc(c.natcashNumber)}</p>`
+        : `<p>Voye <b>${priceHTG(c.priceHtg ?? c.price)}</b> sou nimewo NatCash admin nan (mande admin nan nimewo a si w poko genyen l).</p>`}
+      <p class="muted">${esc(c.paymentInstructions || 'Apre peman an, pran yon foto prèv la (captures d\u2019écran konfimasyon NatCash la) epi voye l anba a.')}</p>
+    </div>
+    <label>Foto prèv peman an (soti nan galri telefòn ou)
+      <input id="pay-proof" type="file" accept="image/*"></label>
+    <img id="pay-proof-preview" class="proof-preview hidden" alt="Prèv peman">
+    <progress id="pay-progress" class="hidden" max="100" value="0"></progress>
+    <p id="pay-error" class="error hidden"></p>
+    <button id="pay-submit" class="btn gold big">Voye prèv peman an</button></div>`;
+}
+
+function lessonsHtml(c) {
+  if (!c.lessons.length) return `<div class="card"><h3>Leson yo</h3><p class="muted">Poko gen leson nan kou sa a. Retounen pita.</p></div>`;
+  return `<div class="card"><h3>Leson yo</h3>` + c.lessons.map((l, i) => `
+    <button class="lesson-item" data-lesson="${i}">
+      <span class="lesson-ico">${l.kind === 'document' ? '📄' : l.kind === 'text' ? '📝' : '🎬'}</span>
+      <span>${esc(l.title || l.name || ('Leson ' + (i + 1)))}</span>
+    </button>`).join('') + `<div id="lesson-viewer"></div></div>`;
+}
+function openLesson(l) {
+  const v = $('#lesson-viewer'); if (!v || !l) return;
+  if (l.kind === 'text') {
+    v.innerHTML = `<h3>📝 ${esc(l.title || 'Leson')}</h3><p>${esc(l.textContent || '')}</p>`;
+    v.scrollIntoView({ behavior: 'smooth' });
+    return;
+  }
+  const src = mediaUrl(l); // streamUrl/mediaId sèvè a, ak ?token=
+  if (l.kind === 'document') {
+    // Dokiman an parèt anndan app la sèlman — pa gen bouton telechaje.
+    v.innerHTML = `<h3>📄 ${esc(l.title || l.name || 'Dokiman')}</h3>
+      <iframe class="doc" src="${esc(src)}" title="Dokiman"></iframe>`;
+  } else {
+    // Videyo an streaming ak token — kontwòl lekti, san bouton telechaje, san meni dwat.
+    v.innerHTML = `<h3>🎬 ${esc(l.title || l.name || 'Videyo')}</h3>
+      <video class="player" src="${esc(src)}" controls controlsList="nodownload" disablePictureInPicture
+        playsinline preload="metadata" oncontextmenu="return false"></video>`;
+    const vid = v.querySelector('video');
+    vid.addEventListener('contextmenu', e => e.preventDefault());
+  }
+  v.scrollIntoView({ behavior: 'smooth' });
+}
+
+/* ---------- devwa / egzamen final ---------- */
+function assessmentHtml(c, kind) {
+  const meta = kind === 'devoir' ? c.devoir : c.exam;
+  const result = kind === 'devoir' ? c.devoirResult : c.examResult;
+  const title = kind === 'devoir' ? '📝 Devwa' : '🏆 Egzamen final';
+  if (!meta && !result) return `<div class="card"><h3>${title}</h3><p class="muted">Poko disponib.</p></div>`;
+  let html = `<div class="card"><h3>${title}${meta && meta.title ? ' — ' + esc(meta.title) : ''}</h3>`;
+  if (result) html += `<p class="score">Nòt ou : ${esc(result.score ?? '')} / ${esc(result.maxScore ?? '')} pwen (${esc(result.percent ?? '')}%)${result.passed ? ' — Ou pase ✅' : ''}</p>`;
+  html += `<div id="${kind}-zone"><button class="btn primary" id="${kind}-start">${result ? 'Refè l' : 'Kòmanse'}</button></div></div>`;
+  return html;
+}
+async function startAssessment(kind) {
+  const zone = $('#' + kind + '-zone');
+  busy(true, 'N ap chaje kesyon yo...');
+  try {
+    const meta = kind === 'devoir' ? currentCourse.devoir : currentCourse.exam;
+    if (!meta || !meta.id) { zone.innerHTML = '<p class="muted">Poko disponib.</p>'; return; }
+    const data = await api('/assessments/' + encodeURIComponent(meta.id));
+    const assessment = data.assessment || {};
+    const questions = assessment.questions || [];
+    if (!questions.length) { zone.innerHTML = '<p class="muted">Poko gen kesyon.</p>'; return; }
+    zone.innerHTML = questions.map((q, i) => `
+      <div class="question" data-q="${i}">
+        <div class="q-text">${i + 1}. ${esc(q.prompt)} <span class="q-points">(${esc(q.points ?? 1)} pwen)</span></div>
+        ${q.type === 'mcq'
+          ? (q.options || []).map((ch, j) => `<label class="choice"><input type="radio" name="${kind}-q${i}" value="${j}"><span>${esc(ch)}</span></label>`).join('')
+          : `<textarea id="${kind}-q${i}-text" rows="3" placeholder="Ekri repons ou la..."></textarea>`}
+      </div>`).join('') +
+      `<p id="${kind}-error" class="error hidden"></p>
+       <button class="btn gold big" id="${kind}-submit">Voye repons yo</button>`;
+    zone.dataset.assessmentId = assessment.id || meta.id;
+    zone.dataset.questions = JSON.stringify(questions.map(q => ({ id: q.id, type: q.type })));
+    $('#' + kind + '-submit').addEventListener('click', () => submitAssessment(kind));
+  } catch (e) { toast(creoleError(e, 'Nou pa ka chaje kesyon yo.')); }
+  finally { busy(false); }
+}
+async function submitAssessment(kind) {
+  const zone = $('#' + kind + '-zone');
+  const questions = JSON.parse(zone.dataset.questions || '[]');
+  const answers = [];
+  for (let i = 0; i < questions.length; i++) {
+    const q = questions[i];
+    if (q.type === 'mcq') {
+      const sel = zone.querySelector(`input[name="${kind}-q${i}"]:checked`);
+      if (!sel) return showError($('#' + kind + '-error'), 'Reponn tout kesyon yo anvan w voye (kesyon ' + (i + 1) + ').');
+      answers.push({ questionId: q.id, choiceIndex: Number(sel.value) });
+    } else {
+      const val = ($('#' + kind + '-q' + i + '-text') || {}).value || '';
+      if (!val.trim()) return showError($('#' + kind + '-error'), 'Reponn tout kesyon yo anvan w voye (kesyon ' + (i + 1) + ').');
+      answers.push({ questionId: q.id, text: val.trim() });
+    }
+  }
+  busy(true, 'N ap korije repons ou yo...');
+  try {
+    const data = await api('/assessments/' + encodeURIComponent(zone.dataset.assessmentId) + '/submit',
+      { method: 'POST', body: { answers } });
+    const r = data.result || {};
+    zone.innerHTML = `<p class="score">🎉 Nòt ou : ${esc(r.score ?? 0)} / ${esc(r.maxScore ?? '')} pwen (${esc(r.percent ?? '')}%)</p>
+      ${r.pendingManual ? '<p>Gen repons tèks admin nan dwe korije manyèlman.</p>' : ''}
+      ${r.passed === true ? '<p>Ou pase ! ✅</p>' : r.passed === false ? '<p>Ou poko pase. Revize leson yo epi reeseye.</p>' : ''}
+      <button class="btn" id="${kind}-again">Refè l</button>`;
+    $('#' + kind + '-again').addEventListener('click', () => startAssessment(kind));
+    if (kind === 'exam') refreshCertificate();
+  } catch (e) { showError($('#' + kind + '-error'), creoleError(e)); }
+  finally { busy(false); }
+}
+
+/* ---------- sètifika ---------- */
+function certificateHtml(c) {
+  return `<div class="card" id="certificate-card"><h3>🎓 Sètifika</h3>
+    <div id="certificate-zone"><p class="muted">N ap tcheke si w ka resevwa sètifika a...</p></div></div>`;
+}
+async function refreshCertificate() {
+  const zone = $('#certificate-zone'); if (!zone || !currentCourse) return;
+  try {
+    const data = await api('/certificate/' + encodeURIComponent(currentCourse.id));
+    const cert = data.certificate || data;
+    if (!cert || !cert.code) {
+      zone.innerHTML = '<p class="muted">Sètifika a ap disponib lè w pase egzamen final la.</p>';
+      return;
+    }
+    currentCourse.certificateData = cert;
+    zone.innerHTML = `<p>🎉 Felisitasyon <b>${esc(cert.studentName || myName())}</b> ! Ou pase kou
+      <b>${esc(cert.courseTitle || currentCourse.title)}</b>${cert.scorePercent != null ? ' ak nòt ' + esc(cert.scorePercent) + '%' : ''}.</p>
+      <div class="row">
+        <button class="btn gold" id="cert-pdf">Telechaje sètifika PDF</button>
+        <button class="btn primary" id="cert-png">Telechaje sètifika imaj</button>
+      </div>`;
+    $('#cert-pdf').addEventListener('click', () => downloadCertificate('pdf'));
+    $('#cert-png').addEventListener('click', () => downloadCertificate('png'));
+  } catch (e) { zone.innerHTML = '<p class="muted">Sètifika a poko disponib.</p>'; }
+}
+function drawCertificate(cert) {
+  const W = 1600, H = 1131; // A4 paysage
+  const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+  const x = cv.getContext('2d');
+  x.fillStyle = '#fdfaf0'; x.fillRect(0, 0, W, H);
+  x.strokeStyle = '#0a1940'; x.lineWidth = 10; x.strokeRect(36, 36, W - 72, H - 72);
+  x.strokeStyle = '#d4a020'; x.lineWidth = 4; x.strokeRect(58, 58, W - 116, H - 116);
+  x.textAlign = 'center';
+  x.fillStyle = '#0a1940'; x.font = 'bold 54px Georgia, serif';
+  x.fillText('NEVS DIGITAL ACADEMY', W / 2, 180);
+  x.fillStyle = '#d4a020'; x.fillRect(W / 2 - 220, 212, 440, 5);
+  x.fillStyle = '#14203c'; x.font = 'bold 88px Georgia, serif';
+  x.fillText('SÈTIFIKA', W / 2, 340);
+  x.font = '36px Georgia, serif'; x.fillStyle = '#5b6a8a';
+  x.fillText('Nou sètifye ke', W / 2, 440);
+  x.fillStyle = '#0a1940'; x.font = 'bold 76px Georgia, serif';
+  x.fillText(String(cert.studentName || myName() || ''), W / 2, 545);
+  x.strokeStyle = '#d4a020'; x.lineWidth = 3;
+  x.beginPath(); x.moveTo(W / 2 - 420, 578); x.lineTo(W / 2 + 420, 578); x.stroke();
+  x.fillStyle = '#14203c'; x.font = '38px Georgia, serif';
+  x.fillText('te swiv epi pase avèk siksè kou', W / 2, 660);
+  x.font = 'bold 54px Georgia, serif'; x.fillStyle = '#12306e';
+  x.fillText(String(cert.courseTitle || (currentCourse && currentCourse.title) || ''), W / 2, 745);
+  x.font = '34px Georgia, serif'; x.fillStyle = '#5b6a8a';
+  const bits = [];
+  if (cert.scorePercent != null) bits.push('Nòt : ' + cert.scorePercent + '%');
+  const issued = cert.issuedAt || cert.date;
+  if (issued) bits.push('Dat : ' + String(issued).slice(0, 10));
+  x.fillText(bits.join('    •    '), W / 2, 830);
+  x.textAlign = 'left'; x.font = '30px Georgia, serif'; x.fillStyle = '#14203c';
+  x.fillText('Direksyon NEVS DIGITAL ACADEMY', 130, 990);
+  x.strokeStyle = '#0a1940'; x.beginPath(); x.moveTo(130, 950); x.lineTo(560, 950); x.stroke();
+  x.textAlign = 'right';
+  if (cert.code) x.fillText('Kòd verifikasyon : ' + cert.code, W - 130, 990);
+  return cv;
+}
+function triggerDownload(blob, name) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = name;
+  document.body.appendChild(a); a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000);
+}
+/* PDF senp san bibliyotèk : yon paj A4 paysage ak imaj sètifika a (JPEG) anndan. */
+function canvasToPdfBlob(cv) {
+  const jpegB64 = cv.toDataURL('image/jpeg', 0.92).split(',')[1];
+  const bin = atob(jpegB64); const img = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) img[i] = bin.charCodeAt(i);
+  const enc = new TextEncoder();
+  const parts = []; let offset = 0; const offsets = [0];
+  const push = data => { const b = typeof data === 'string' ? enc.encode(data) : data; parts.push(b); offset += b.length; };
+  push('%PDF-1.4\n');
+  const obj = (n, body) => { offsets[n] = offset; push(n + ' 0 obj\n'); push(body); push('\nendobj\n'); };
+  obj(1, '<< /Type /Catalog /Pages 2 0 R >>');
+  obj(2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>');
+  obj(3, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 842 595] /Resources << /XObject << /Im1 4 0 R >> >> /Contents 5 0 R >>');
+  offsets[4] = offset;
+  push(`4 0 obj\n<< /Type /XObject /Subtype /Image /Width ${cv.width} /Height ${cv.height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${img.length} >>\nstream\n`);
+  push(img); push('\nendstream\nendobj\n');
+  const content = 'q 842 0 0 595 0 0 cm /Im1 Do Q';
+  obj(5, `<< /Length ${content.length} >>\nstream\n${content}\nendstream`);
+  const xrefPos = offset;
+  let xref = 'xref\n0 6\n0000000000 65535 f \n';
+  for (let i = 1; i <= 5; i++) xref += String(offsets[i]).padStart(10, '0') + ' 00000 n \n';
+  push(xref + 'trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n' + xrefPos + '\n%%EOF');
+  return new Blob(parts, { type: 'application/pdf' });
+}
+function downloadCertificate(kind) {
+  const cert = (currentCourse && currentCourse.certificateData) || {};
+  const cv = drawCertificate(cert);
+  const base = 'Setifika-' + String(cert.courseTitle || 'NEVS').replace(/[^\wÀ-ÿ-]+/g, '-');
+  if (kind === 'png') cv.toBlob(b => { triggerDownload(b, base + '.png'); toast('Sètifika imaj la telechaje 🎓'); }, 'image/png');
+  else { triggerDownload(canvasToPdfBlob(cv), base + '.pdf'); toast('Sètifika PDF la telechaje 🎓'); }
+}
+
+function bindCourseDetail(c, st) {
+  $$('#course-detail .lesson-item').forEach(el =>
+    el.addEventListener('click', () => openLesson(c.lessons[Number(el.dataset.lesson)])));
+  const ds = $('#devoir-start'), es = $('#exam-start');
+  if (ds) ds.addEventListener('click', () => startAssessment('devoir'));
+  if (es) es.addEventListener('click', () => startAssessment('exam'));
+  if (st.key === 'paid') refreshCertificate();
+  const recheck = $('#pay-recheck');
+  if (recheck) recheck.addEventListener('click', async () => { await loadCourses(); openCourse(c.id); });
+  const proof = $('#pay-proof');
+  if (proof) proof.addEventListener('change', () => {
+    const f = proof.files[0]; const img = $('#pay-proof-preview');
+    if (f) { img.src = URL.createObjectURL(f); img.classList.remove('hidden'); }
+  });
+  const submit = $('#pay-submit');
+  if (submit) submit.addEventListener('click', async () => {
+    const f = proof && proof.files[0];
+    if (!f) return showError($('#pay-error'), 'Chwazi foto prèv peman an nan galri ou anvan.');
+    const bar = $('#pay-progress'); bar.classList.remove('hidden'); bar.value = 0;
+    submit.disabled = true;
+    try {
+      const proofBase64 = await fileToBase64(f, p => { bar.value = p; });
+      await apiUpload(`/courses/${encodeURIComponent(c.id)}/payment`,
+        { proofBase64, mime: f.type || 'image/jpeg', amountHtg: c.priceHtg ?? c.price },
+        p => { bar.value = 50 + Math.round(p / 2); });
+      toast('Prèv peman an voye ! An atant validasyon ⏳');
+      await loadCourses(); openCourse(c.id);
+    } catch (e) { showError($('#pay-error'), creoleError(e)); submit.disabled = false; }
+  });
+}
+
+/* ================= ADMIN ================= */
+let editingCourseId = null;
+let manageCourseId = null;
+
+function renderAdminCourses() {
+  const zone = $('#admin-courses'); if (!zone) return;
+  zone.innerHTML = courses.map(c => courseCard(c, `
+    <div class="course-actions">
+      <button class="btn small primary" data-manage="${esc(c.id)}">Jere leson / devwa / egzamen</button>
+      <button class="btn small" data-edit="${esc(c.id)}">Modifye</button>
+      <button class="btn small danger" data-delete="${esc(c.id)}">Efase</button>
+    </div>`)).join('') || '<p class="center-msg">Poko gen kou. Kreye premye kou a anwo a.</p>';
+  zone.querySelectorAll('[data-manage]').forEach(b => b.addEventListener('click', e => { e.stopPropagation(); openManage(b.dataset.manage); }));
+  zone.querySelectorAll('[data-edit]').forEach(b => b.addEventListener('click', e => { e.stopPropagation(); startEditCourse(b.dataset.edit); }));
+  zone.querySelectorAll('[data-delete]').forEach(b => b.addEventListener('click', e => { e.stopPropagation(); deleteCourse(b.dataset.delete); }));
+  zone.querySelectorAll('.course-card').forEach(el => el.addEventListener('click', () => openManage(el.dataset.course)));
+}
+function startEditCourse(id) {
+  const c = courses.find(x => String(x.id) === String(id)); if (!c) return;
+  editingCourseId = id;
+  $('#admin-course-form-title').textContent = 'Modifye kou a';
+  $('#admin-course-title').value = c.title || '';
+  $('#admin-course-price').value = c.priceHtg ?? c.price ?? '';
+  $('#admin-course-desc').value = c.description || '';
+  $('#admin-course-save').textContent = 'Sove modifikasyon yo';
+  $('#admin-course-cancel').classList.remove('hidden');
+  window.scrollTo(0, 0);
+}
+function resetCourseForm() {
+  editingCourseId = null;
+  $('#admin-course-form-title').textContent = 'Kreye yon kou';
+  $('#admin-course-title').value = ''; $('#admin-course-price').value = ''; $('#admin-course-desc').value = '';
+  $('#admin-course-save').textContent = 'Kreye kou a';
+  $('#admin-course-cancel').classList.add('hidden');
+  showError($('#admin-course-error'), '');
+}
+async function saveCourse() {
+  const title = $('#admin-course-title').value.trim();
+  const price = Number($('#admin-course-price').value);
+  const description = $('#admin-course-desc').value.trim();
+  if (!title) return showError($('#admin-course-error'), 'Ekri tit kou a.');
+  if (!(price >= 0)) return showError($('#admin-course-error'), 'Ekri pri kou a an HTG (egzanp : 1500).');
+  busy(true, editingCourseId ? 'N ap sove modifikasyon yo...' : 'N ap kreye kou a...');
+  try {
+    if (editingCourseId) await api('/admin/courses/' + encodeURIComponent(editingCourseId), { method: 'PUT', body: { title, description, priceHtg: price } });
+    else await api('/admin/courses', { method: 'POST', body: { title, description, priceHtg: price } });
+    toast(editingCourseId ? 'Kou a modifye ✅' : 'Kou a kreye ✅');
+    resetCourseForm(); await loadCourses();
+  } catch (e) { showError($('#admin-course-error'), creoleError(e)); }
+  finally { busy(false); }
+}
+function deleteCourse(id) {
+  const c = courses.find(x => String(x.id) === String(id));
+  openOverlay(`<h3>Efase kou a ?</h3><p>Ou vle efase kou <b>${esc(c ? c.title : '')}</b> nèt ? Aksyon sa a pa ka defèt.</p>
+    <div class="row"><button class="btn" id="del-cancel">Non, kenbe l</button>
+    <button class="btn danger" id="del-confirm">Wi, efase l</button></div>`);
+  $('#del-cancel').addEventListener('click', closeOverlay);
+  $('#del-confirm').addEventListener('click', async () => {
+    closeOverlay(); busy(true, 'N ap efase kou a...');
+    try {
+      await api('/admin/courses/' + encodeURIComponent(id), { method: 'DELETE' });
+      toast('Kou a efase.');
+      if (String(manageCourseId) === String(id)) { manageCourseId = null; $('#admin-manage').classList.add('hidden'); }
+      await loadCourses();
+    } catch (e) { toast(creoleError(e)); }
+    finally { busy(false); }
+  });
+}
+
+/* ---------- jere yon kou (leson, devwa, egzamen, elèv) ---------- */
+async function openManage(id) {
+  manageCourseId = id;
+  const c = courses.find(x => String(x.id) === String(id)) || {};
+  const zone = $('#admin-manage');
+  zone.classList.remove('hidden');
+  $('#admin-tab-courses').classList.add('hidden');
+  $('#admin-tab-payments').classList.add('hidden');
+  zone.innerHTML = `
+    <button class="btn ghost back-btn" id="manage-back">← Retounen nan kou yo</button>
+    <h3>Jere : ${esc(c.title || '')}</h3>
+    <div class="card"><h3>🎬 Ajoute yon videyo (soti nan galri telefòn ou)</h3>
+      <label>Tit leson an<input id="lesson-video-title" placeholder="Egzanp : Leson 1 — Entwodiksyon"></label>
+      <label>Videyo a<input id="lesson-video-file" type="file" accept="video/*"></label>
+      <progress id="lesson-video-progress" class="hidden" max="100" value="0"></progress>
+      <button class="btn primary" id="lesson-video-add">Voye videyo a</button></div>
+    <div class="card"><h3>📄 Ajoute yon dokiman (soti nan telefòn ou)</h3>
+      <label>Tit dokiman an<input id="lesson-doc-title" placeholder="Egzanp : Sipò kou — Chapit 1"></label>
+      <label>Dokiman an (PDF, imaj...)<input id="lesson-doc-file" type="file" accept=".pdf,image/*,.doc,.docx,.ppt,.pptx"></label>
+      <progress id="lesson-doc-progress" class="hidden" max="100" value="0"></progress>
+      <button class="btn primary" id="lesson-doc-add">Voye dokiman an</button></div>
+    <div class="card"><h3>Leson ki deja nan kou a</h3><div id="manage-lessons"><p class="muted">N ap chaje...</p></div></div>
+    <div class="card" id="builder-devoir"></div>
+    <div class="card" id="builder-exam"></div>
+    <div class="card"><h3>🎓 Elèv kou a (peman + nòt)</h3><div id="manage-students"><p class="muted">N ap chaje...</p></div></div>`;
+  $('#manage-back').addEventListener('click', closeManage);
+  $('#lesson-video-add').addEventListener('click', () => addLesson('video'));
+  $('#lesson-doc-add').addEventListener('click', () => addLesson('document'));
+  renderQuestionBuilder('devoir', '📝 Kreye / modifye devwa a');
+  renderQuestionBuilder('exam', '🏆 Kreye / modifye egzamen final la');
+  window.scrollTo(0, 0);
+  loadManageLessons(id); loadManageStudents(id);
+}
+function closeManage() {
+  manageCourseId = null;
+  $('#admin-manage').classList.add('hidden');
+  $('#admin-tab-courses').classList.remove('hidden');
+}
+async function loadManageLessons(id) {
+  const zone = $('#manage-lessons'); if (!zone) return;
+  try {
+    const data = await api('/courses/' + encodeURIComponent(id));
+    const lessons = data.lessons || (data.course && data.course.lessons) || [];
+    zone.innerHTML = lessons.length ? lessons.map(l =>
+      `<div class="student-row"><span>${l.kind === 'document' ? '📄' : l.kind === 'text' ? '📝' : '🎬'} ${esc(l.title || '')}</span></div>`).join('')
+      : '<p class="muted">Poko gen leson.</p>';
+  } catch (e) { zone.innerHTML = '<p class="muted">' + esc(creoleError(e)) + '</p>'; }
+}
+async function addLesson(type) {
+  const titleEl = $(type === 'video' ? '#lesson-video-title' : '#lesson-doc-title');
+  const fileEl = $(type === 'video' ? '#lesson-video-file' : '#lesson-doc-file');
+  const bar = $(type === 'video' ? '#lesson-video-progress' : '#lesson-doc-progress');
+  const file = fileEl.files[0];
+  if (!file) return toast(type === 'video' ? 'Chwazi yon videyo nan galri ou anvan.' : 'Chwazi yon dokiman anvan.');
+  const title = titleEl.value.trim() || file.name.replace(/\.[^.]+$/, '');
+  bar.classList.remove('hidden'); bar.value = 0;
+  try {
+    const base64 = await fileToBase64(file, p => { bar.value = p; });
+    await apiUpload(`/admin/courses/${encodeURIComponent(manageCourseId)}/lessons`,
+      { title, kind: type, base64, mime: file.type || (type === 'video' ? 'video/mp4' : 'application/pdf'), filename: file.name },
+      p => { bar.value = 50 + Math.round(p / 2); });
+    bar.value = 100;
+    toast(type === 'video' ? 'Videyo a ajoute nan kou a 🎬' : 'Dokiman an ajoute nan kou a 📄');
+    titleEl.value = ''; fileEl.value = '';
+    loadManageLessons(manageCourseId);
+  } catch (e) { toast(creoleError(e)); }
+}
+async function loadManageStudents(id) {
+  const zone = $('#manage-students'); if (!zone) return;
+  try {
+    // Sèvè a : students = [{student:{name,phone,email}, paymentStatus, enrolled,
+    // amountHtg, submissions:[{assessmentId,score,maxScore,percent,passed}], certificate}]
+    // /submissions bay kind (devoir/exam) pou chak nòt.
+    const [data, subsData] = await Promise.all([
+      api(`/admin/courses/${encodeURIComponent(id)}/students`),
+      api(`/admin/courses/${encodeURIComponent(id)}/submissions`).catch(() => ({ submissions: [] }))
+    ]);
+    const kindBySubmission = {};
+    (subsData.submissions || []).forEach(x => { kindBySubmission[x.id] = x.kind; });
+    const students = data.students || [];
+    zone.innerHTML = students.length ? students.map(entry => {
+      const st = statusInfo(entry);
+      const who = entry.student || {};
+      const scores = (entry.submissions || []).map(sub =>
+        (kindBySubmission[sub.id] === 'exam' ? 'Egzamen' : kindBySubmission[sub.id] === 'devoir' ? 'Devwa' : 'Nòt') +
+        ' : ' + sub.score + '/' + sub.maxScore + ' (' + sub.percent + '%)').join(' • ');
+      const cert = entry.certificate ? ' • 🎓 ' + entry.certificate.code : '';
+      return `<div class="student-row"><span><b>${esc(who.name || who.email || '')}</b>
+        <br><span class="muted">${esc(who.email || '')}${who.phone ? ' • ' + esc(who.phone) : ''}${scores ? '<br>' + esc(scores) : ''}${esc(cert)}</span></span>
+        <span class="status ${st.key}">${st.label}</span></div>`;
+    }).join('') : '<p class="muted">Poko gen elèv nan kou sa a.</p>';
+  } catch (e) { zone.innerHTML = '<p class="muted">' + esc(creoleError(e)) + '</p>'; }
+}
+
+/* ---------- konstriktè kesyon (devwa / egzamen) ---------- */
+function renderQuestionBuilder(kind, heading) {
+  const zone = $('#builder-' + kind); if (!zone) return;
+  zone.innerHTML = `<h3>${heading}</h3>
+    <label>Tit<input id="${kind}-title" placeholder="${kind === 'devoir' ? 'Egzanp : Devwa chapit 1' : 'Egzanp : Egzamen final'}"></label>
+    <div id="${kind}-questions"></div>
+    <button class="btn" id="${kind}-add-q">➕ Ajoute yon kesyon</button>
+    <p id="${kind}-builder-error" class="error hidden"></p>
+    <button class="btn gold big" id="${kind}-save">Sove ${kind === 'devoir' ? 'devwa a' : 'egzamen an'}</button>`;
+  addQuestionRow(kind);
+  $('#' + kind + '-add-q').addEventListener('click', () => addQuestionRow(kind));
+  $('#' + kind + '-save').addEventListener('click', () => saveAssessment(kind));
+}
+function addQuestionRow(kind) {
+  const wrap = $('#' + kind + '-questions');
+  const row = document.createElement('div');
+  row.className = 'q-builder';
+  row.innerHTML = `
+    <label>Kesyon an<textarea class="q-text-in" rows="2" placeholder="Ekri kesyon an..."></textarea></label>
+    <div class="row">
+      <label>Kalite<select class="q-type-in">
+        <option value="mcq">Chwa miltip (MCQ)</option>
+        <option value="text">Repons tèks</option></select></label>
+      <label>Pwen<input class="q-points-in" inputmode="decimal" value="1"></label>
+    </div>
+    <div class="q-mcq">
+      <label>Chwa yo (youn pa liy)<textarea class="q-choices-in" rows="4" placeholder="Chwa 1&#10;Chwa 2&#10;Chwa 3&#10;Chwa 4"></textarea></label>
+      <label>Nimewo bon repons lan (1 = premye chwa a)<input class="q-correct-in" inputmode="numeric" value="1"></label>
+    </div>
+    <div class="q-textans hidden">
+      <label>Bon repons yo atann nan<input class="q-expected-in" placeholder="Egzanp : Pòtoprens"></label>
+    </div>
+    <button class="btn small danger q-remove">Retire kesyon sa a</button>`;
+  row.querySelector('.q-type-in').addEventListener('change', e => {
+    const mcq = e.target.value === 'mcq';
+    row.querySelector('.q-mcq').classList.toggle('hidden', !mcq);
+    row.querySelector('.q-textans').classList.toggle('hidden', mcq);
+  });
+  row.querySelector('.q-remove').addEventListener('click', () => row.remove());
+  wrap.appendChild(row);
+}
+async function saveAssessment(kind) {
+  const rows = $$('#' + kind + '-questions .q-builder');
+  const questions = [];
+  for (const row of rows) {
+    const text = row.querySelector('.q-text-in').value.trim();
+    if (!text) continue;
+    const type = row.querySelector('.q-type-in').value;
+    const points = Number(row.querySelector('.q-points-in').value) || 1;
+    if (type === 'mcq') {
+      const choices = row.querySelector('.q-choices-in').value.split('\n').map(s => s.trim()).filter(Boolean);
+      const correctIdx = Number(row.querySelector('.q-correct-in').value) - 1;
+      if (choices.length < 2) return showError($('#' + kind + '-builder-error'), 'Kesyon « ' + text.slice(0, 40) + ' » dwe gen omwen 2 chwa.');
+      if (!(correctIdx >= 0 && correctIdx < choices.length)) return showError($('#' + kind + '-builder-error'), 'Nimewo bon repons lan pa bon pou kesyon « ' + text.slice(0, 40) + ' ».');
+      questions.push({ prompt: text, type, options: choices, correctIndex: correctIdx, points });
+    } else {
+      const expectedAnswer = row.querySelector('.q-expected-in').value.trim();
+      if (!expectedAnswer) return showError($('#' + kind + '-builder-error'), 'Ekri bon repons yo atann nan pou kesyon « ' + text.slice(0, 40) + ' ».');
+      questions.push({ prompt: text, type, expectedAnswer, points });
+    }
+  }
+  if (!questions.length) return showError($('#' + kind + '-builder-error'), 'Ajoute omwen yon kesyon.');
+  showError($('#' + kind + '-builder-error'), '');
+  busy(true, 'N ap sove...');
+  try {
+    await api(`/admin/courses/${encodeURIComponent(manageCourseId)}/assessments`, {
+      method: 'POST',
+      body: { kind, title: $('#' + kind + '-title').value.trim() || (kind === 'exam' ? 'Egzamen final' : 'Devwa'), passPercent: 50, questions }
+    });
+    toast(kind === 'devoir' ? 'Devwa a sove 📝' : 'Egzamen final la sove 🏆');
+  } catch (e) { showError($('#' + kind + '-builder-error'), creoleError(e)); }
+  finally { busy(false); }
+}
+
+/* ---------- peman admin ---------- */
+async function loadAdminPayments() {
+  const zone = $('#admin-payments');
+  zone.innerHTML = '<p class="muted">N ap chaje peman yo...</p>';
+  try {
+    const data = await api('/admin/payments?status=pending');
+    const payments = data.payments || [];
+    const badge = $('#admin-pay-badge');
+    badge.textContent = payments.length; badge.classList.toggle('hidden', !payments.length);
+    zone.innerHTML = payments.length ? payments.map(p => {
+      // proofUrl se '/admin/payments/<id>/proof' : li mande otorizasyon, token an pase nan ?token=
+      const proof = p.proofUrl ? absUrl(p.proofUrl) + '?token=' + encodeURIComponent(token) : '';
+      const who = (p.student && p.student.name) || 'Elèv';
+      return `<div class="card payment-card">
+        <h3>${esc(who)}</h3>
+        <p class="muted">Kou : <b>${esc(p.courseTitle || '')}</b>${p.amountHtg != null ? ' • ' + priceHTG(p.amountHtg) : ''}<br>${esc((p.student && p.student.email) || '')} ${esc((p.student && p.student.phone) || '')}</p>
+        ${proof ? `<img class="proof" src="${esc(proof)}" alt="Prèv peman" data-proof="${esc(p.id)}">` : '<p class="muted">Pa gen foto prèv.</p>'}
+        <div class="row" style="margin-top:12px">
+          <button class="btn primary" data-validate="${esc(p.id)}">✅ Valide</button>
+          <button class="btn danger" data-reject="${esc(p.id)}">❌ Rejte</button>
+        </div></div>`;
+    }).join('') : '<p class="center-msg">Pa gen peman an atant. Tout bagay ajou ✅</p>';
+    zone.querySelectorAll('[data-validate]').forEach(b => b.addEventListener('click', () => decidePayment(b.dataset.validate, true)));
+    zone.querySelectorAll('[data-reject]').forEach(b => b.addEventListener('click', () => decidePayment(b.dataset.reject, false)));
+    zone.querySelectorAll('img.proof').forEach(img => img.addEventListener('click', () =>
+      openOverlay('<h3>Prèv peman an</h3><img src="' + img.src + '" alt="Prèv peman">')));
+  } catch (e) { zone.innerHTML = '<p class="error">' + esc(creoleError(e)) + '</p>'; }
+}
+async function decidePayment(id, approve) {
+  busy(true, approve ? 'N ap valide peman an...' : 'N ap rejte peman an...');
+  try {
+    await api('/admin/payments/' + encodeURIComponent(id) + '/validate', { method: 'POST', body: { action: approve ? 'approve' : 'reject' } });
+    toast(approve ? 'Peman an valide ✅ Elèv la ka antre nan kou a.' : 'Peman an rejte.');
+    loadAdminPayments(); loadCourses();
+  } catch (e) { toast(creoleError(e)); }
+  finally { busy(false); }
+}
+
+/* ================= PWOFL / PARAMÈT ================= */
+function renderProfile() {
+  const u = (me && me.user) || {};
+  $('#profile-name').textContent = myName() || 'Elèv';
+  $('#profile-contact').textContent = [u.phone, u.email].filter(Boolean).join(' • ');
+  $('#profile-role').textContent = isAdmin() ? '👑 Admin NEVS DIGITAL ACADEMY' : '🎓 Elèv NEVS DIGITAL ACADEMY';
+  $('#settings-server').value = serverUrl();
+  $('#settings-version').textContent = APP_VERSION;
+}
+async function checkUpdate() {
+  const msg = $('#settings-update-msg');
+  msg.textContent = 'N ap tcheke...';
+  try {
+    const res = await fetch(serverUrl() + '/app-info');
+    const data = await res.json();
+    const latest = data.version || data.latestVersion || '';
+    if (latest && latest !== APP_VERSION)
+      msg.innerHTML = 'Gen yon nouvo vèsyon : <b>' + esc(latest) + '</b>.' +
+        (data.apkUrl || data.downloadUrl ? ' <a href="' + esc(data.apkUrl || data.downloadUrl) + '">Telechaje l</a>' : '');
+    else msg.textContent = 'Ou gen dènye vèsyon an (' + APP_VERSION + ') ✅';
+  } catch (e) { msg.textContent = 'Nou pa ka tcheke aktyalizasyon an kounye a (sèvè a pa reponn).'; }
+}
+async function logout() {
+  busy(true, 'N ap dekonekte...');
+  try { await api('/auth/logout', { method: 'POST', body: {} }); } catch (e) { /* dekonekte lokal kanmenm */ }
+  busy(false);
+  clearSession(); courses = []; currentCourse = null; pageHistory = [];
+  showAuth('login');
+  toast('Ou dekonekte. A byento 👋');
+}
+function deleteAccount() {
+  openOverlay(`<h3>Efase kont ou ?</h3>
+    <p>Si w efase kont ou, w ap pèdi aksè nan kou w yo ak sètifika w yo. Aksyon sa a pa ka defèt.</p>
+    <div class="row"><button class="btn" id="delacc-cancel">Non, kenbe kont mwen</button>
+    <button class="btn danger" id="delacc-confirm">Wi, efase l</button></div>`);
+  $('#delacc-cancel').addEventListener('click', closeOverlay);
+  $('#delacc-confirm').addEventListener('click', async () => {
+    closeOverlay(); busy(true, 'N ap efase kont la...');
+    try {
+      await api('/me', { method: 'DELETE' });
+      clearSession(); showAuth('register');
+      toast('Kont ou efase.');
+    } catch (e) { toast(creoleError(e, 'Sèvè a poko pèmèt efase kont nan app la. Kontakte admin nan.')); }
+    finally { busy(false); }
+  });
+}
+
+/* ================= DEMARAJ ================= */
+async function enterApp() {
+  $('#screen-auth').classList.add('hidden');
+  $('#screen-app').classList.remove('hidden');
+  document.documentElement.classList.add('has-session');
+  try {
+    const data = await api('/me');
+    me = { user: data.user || data, isAdmin: !!(data.isAdmin || (data.user && data.user.isAdmin)) };
+    if (me.user) localStorage.setItem(LS.user, JSON.stringify(me.user));
+  } catch (e) {
+    // Sèvè a pa reponn : kenbe sesyon an, montre dènye pwofil ki te sove a.
+    let cached = null; try { cached = JSON.parse(localStorage.getItem(LS.user) || 'null'); } catch (err) {}
+    me = { user: cached || {}, isAdmin: !!(cached && cached.isAdmin) };
+    if (token) toast('Sèvè a pa reponn kounye a. Tcheke entènèt ou.');
+  }
+  $('#top-student').textContent = myName();
+  $('#nav-admin').classList.toggle('hidden', !isAdmin());
+  renderProfile();
+  pageHistory = [];
+  showPage('home', false);
+  try { await loadCourses(); } catch (e) { /* mesaj deja montre */ }
+  if (isAdmin()) loadAdminPayments().catch(() => {});
+}
+
+function bindUI() {
+  $('#auth-toggle').addEventListener('click', () => { authMode = authMode === 'register' ? 'login' : 'register'; showAuthForm(); });
+  $('#auth-submit').addEventListener('click', submitAuth);
+  $('#auth-verify').addEventListener('click', verifyCode);
+  $('#auth-resend').addEventListener('click', resendCode);
+  $('#auth-back').addEventListener('click', () => {
+    pendingAuth = null; localStorage.removeItem(LS.pending); showAuthForm();
+  });
+  $('#auth-code-input').addEventListener('keydown', e => { if (e.key === 'Enter') verifyCode(); });
+  $$('#bottom-nav button').forEach(b => b.addEventListener('click', () => {
+    const page = b.dataset.nav;
+    if (page === 'admin') { closeManage(); loadAdminPayments(); }
+    showPage(page);
+  }));
+  $('#course-back').addEventListener('click', goBackPage);
+  $('#btn-refresh').addEventListener('click', async () => {
+    busy(true, 'N ap aktyalize...');
+    try { await loadCourses(); if (currentPage === 'course' && currentCourse) await openCourse(currentCourse.id); toast('Aktyalize ✅'); }
+    catch (e) { toast(creoleError(e)); }
+    finally { busy(false); }
+  });
+  $$('.admin-tabs button').forEach(b => b.addEventListener('click', () => {
+    $$('.admin-tabs button').forEach(x => x.classList.toggle('active', x === b));
+    const tab = b.dataset.adminTab;
+    $('#admin-manage').classList.add('hidden');
+    $('#admin-tab-courses').classList.toggle('hidden', tab !== 'courses');
+    $('#admin-tab-payments').classList.toggle('hidden', tab !== 'payments');
+    if (tab === 'payments') loadAdminPayments();
+  }));
+  $('#admin-course-save').addEventListener('click', saveCourse);
+  $('#admin-course-cancel').addEventListener('click', resetCourseForm);
+  $('#settings-save-server').addEventListener('click', () => {
+    const v = $('#settings-server').value.trim().replace(/\/+$/, '');
+    if (!/^https?:\/\//.test(v)) return toast('Ekri yon adrès sèvè ki valab (https://...).');
+    localStorage.setItem(LS.server, v); toast('Sèvè a sove ✅');
+  });
+  $('#settings-reset-server').addEventListener('click', () => {
+    localStorage.removeItem(LS.server); $('#settings-server').value = DEFAULT_SERVER_URL;
+    toast('Sèvè pa defo a remèt ✅');
+  });
+  $('#settings-update').addEventListener('click', checkUpdate);
+  $('#btn-logout').addEventListener('click', logout);
+  $('#btn-delete-account').addEventListener('click', deleteAccount);
+  $('#overlay-close').addEventListener('click', closeOverlay);
+  $('#overlay').addEventListener('click', e => { if (e.target.id === 'overlay') closeOverlay(); });
+  document.addEventListener('contextmenu', e => {
+    if (e.target.closest && e.target.closest('video')) e.preventDefault();
+  });
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  bindUI();
+  setupBackButton();
+  if (token) enterApp();       // sesyon ki rete : louvri dirèkteman sou Akèy
+  else showAuth(pendingAuth ? pendingAuth.mode : 'register');
+});
