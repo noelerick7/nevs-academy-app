@@ -1,8 +1,8 @@
 'use strict';
-/* NEVS DIGITAL ACADEMY v1.0.3 — lekòl anliy (Capacitor Android + web).
+/* NEVS DIGITAL ACADEMY v1.0.4 — lekòl anliy (Capacitor Android + web).
    Enskripsyon/koneksyon ak kòd email, kou videyo/dokiman, peman NatCash
    ak prèv foto, devwa, egzamen final, sètifika, panèl admin. UI an kreyòl. */
-const APP_VERSION = '1.0.3';
+const APP_VERSION = '1.0.4';
 const DEFAULT_SERVER_URL = 'https://nevs-academy-server.onrender.com';
 const LS = { token: 'nevsacademy_token', user: 'nevsacademy_user', server: 'nevsacademy_server', pending: 'nevsacademy_pending_auth' };
 
@@ -22,7 +22,24 @@ try { pendingAuth = JSON.parse(localStorage.getItem(LS.pending) || 'null'); } ca
 
 const serverUrl = () => (localStorage.getItem(LS.server) || DEFAULT_SERVER_URL).replace(/\/+$/, '');
 const canonPhone = (raw) => { let d = String(raw || '').replace(/\D/g, ''); if (d.startsWith('011')) d = d.slice(3); if (d.startsWith('00')) d = d.slice(2); while (d.startsWith('509509') && d.length > 11) d = d.slice(3); if (d.length === 8) d = '509' + d; return d ? '+' + d : ''; };
-const isAdmin = () => !!(me && (me.isAdmin || (me.user && (me.user.isAdmin || me.user.role === 'admin' || canonPhone(me.user.phone) === '+50933257736'))));
+/* [admin-identity-start] */
+const OWNER_ADMIN_PHONE = '+50933257736';
+const OWNER_ADMIN_EMAIL = 'noelerick7@gmail.com';
+const canonEmail = (raw) => String(raw || '').trim().toLowerCase();
+function normalizeSessionUser(user) {
+  const u = { ...(user || {}) };
+  if (u.phone) u.phone = canonPhone(u.phone) || u.phone;
+  if (u.email) u.email = canonEmail(u.email);
+  // 33257736 / +50933257736 and the owner email are ALWAYS admin, even if an
+  // older cached/server session says role:'student'.
+  if (canonPhone(u.phone) === OWNER_ADMIN_PHONE || canonEmail(u.email) === OWNER_ADMIN_EMAIL ||
+      u.isAdmin || u.role === 'admin') {
+    u.isAdmin = true; u.role = 'admin';
+  } else if (u.role) { u.isAdmin = false; }
+  return u;
+}
+const isAdmin = () => !!(me && normalizeSessionUser(me.user).isAdmin);
+/* [admin-identity-end] */
 const myName = () => { const u = (me && me.user) || {}; return [u.nom, u.prenom].filter(Boolean).join(' ') || u.name || ''; };
 
 /* [sessions-start] */
@@ -175,7 +192,7 @@ function fileToBase64(file, onProgress) {
 /* ---------- sesyon ---------- */
 function saveSession(tok, user) {
   token = tok; localStorage.setItem(LS.token, tok);
-  if (user) localStorage.setItem(LS.user, JSON.stringify(user));
+  if (user) localStorage.setItem(LS.user, JSON.stringify(normalizeSessionUser(user)));
 }
 function clearSession() {
   token = ''; me = null;
@@ -1228,7 +1245,8 @@ function renderProfile() {
   const u = (me && me.user) || {};
   $('#profile-name').textContent = myName() || 'Elèv';
   $('#profile-contact').textContent = [u.phone, u.email].filter(Boolean).join(' • ');
-  $('#profile-role').textContent = isAdmin() ? '👑 Admin NEVS DIGITAL ACADEMY' : '🎓 Elèv NEVS DIGITAL ACADEMY';
+  $('#profile-role').innerHTML = isAdmin() ? '<span class="admin-badge">👑 Admin</span> NEVS DIGITAL ACADEMY' : '🎓 Elèv NEVS DIGITAL ACADEMY';
+  const badge = $('#top-admin-badge'); if (badge) badge.classList.toggle('hidden', !isAdmin());
   $('#settings-server').value = serverUrl();
   $('#settings-version').textContent = APP_VERSION;
 }
@@ -1271,22 +1289,31 @@ function deleteAccount() {
 }
 
 /* ================= DEMARAJ ================= */
+function applySessionUser(user, serverIsAdmin) {
+  const u = normalizeSessionUser(user || {});
+  if (serverIsAdmin) { u.isAdmin = true; u.role = 'admin'; }
+  me = { user: u, isAdmin: !!u.isAdmin };
+  localStorage.setItem(LS.user, JSON.stringify(u));
+  $('#top-student').textContent = myName();
+  $('#nav-admin').classList.toggle('hidden', !isAdmin());
+  const badge = $('#top-admin-badge'); if (badge) badge.classList.toggle('hidden', !isAdmin());
+  renderProfile();
+  return me;
+}
 async function enterApp() {
   $('#screen-auth').classList.add('hidden');
   $('#screen-app').classList.remove('hidden');
   document.documentElement.classList.add('has-session');
+  // Show the cached owner session immediately (Admin tab + badge), then refresh /me.
+  let cached = null; try { cached = JSON.parse(localStorage.getItem(LS.user) || 'null'); } catch (err) {}
+  if (cached) applySessionUser(cached);
   try {
     const data = await api('/me');
-    me = { user: data.user || data, isAdmin: !!(data.isAdmin || (data.user && data.user.isAdmin)) };
-    if (me.user) localStorage.setItem(LS.user, JSON.stringify(me.user));
+    applySessionUser(data.user || data, !!(data.isAdmin || (data.user && data.user.isAdmin)));
   } catch (e) {
-    // Sèvè a pa reponn : kenbe sesyon an, montre dènye pwofil ki te sove a.
-    let cached = null; try { cached = JSON.parse(localStorage.getItem(LS.user) || 'null'); } catch (err) {}
-    me = { user: cached || {}, isAdmin: !!(cached && cached.isAdmin) };
+    if (!cached) applySessionUser({});
     if (token) toast('Sèvè a pa reponn kounye a. Tcheke entènèt ou.');
   }
-  $('#top-student').textContent = myName();
-  $('#nav-admin').classList.toggle('hidden', !isAdmin());
   renderProfile();
   pageHistory = [];
   showPage('home', false);
