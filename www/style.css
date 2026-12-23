@@ -37,7 +37,7 @@ h2{margin:14px 0 10px} h3{margin:10px 0 8px}
 html.has-session #screen-auth{display:none}
 .auth-box{width:100%;max-width:440px;margin:24px 14px;background:#fff;border-radius:22px;
   padding:26px 22px 18px;text-align:center;box-shadow:0 14px 40px rgba(0,0,0,.35)}
-.auth-box .logo{width:150px;height:150px;border-radius:24px}
+.auth-box .logo{width:190px;height:190px;border-radius:50%;object-fit:cover}
 .brand{color:var(--navy);font-size:1.45rem;margin:12px 0 2px;letter-spacing:.5px}
 .tagline{color:var(--gold);font-weight:800;margin:0 0 8px}
 .auth-box label{text-align:left}
@@ -48,7 +48,7 @@ html.has-session #screen-auth{display:none}
 #topbar{position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:12px;
   background:linear-gradient(90deg,var(--navy),var(--navy2));color:#fff;
   padding:calc(10px + env(safe-area-inset-top)) 14px 10px}
-.top-logo{width:46px;height:46px;border-radius:11px}
+.top-logo{width:50px;height:50px;border-radius:50%;object-fit:cover}
 .top-titles{flex:1;min-width:0}
 .top-brand{font-weight:900;letter-spacing:.4px;font-size:.98rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .top-student{color:var(--gold-l);font-weight:700;font-size:.92rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -108,7 +108,7 @@ progress{width:100%;height:16px;accent-color:var(--gold)}
 
 /* Pwofil */
 .profile-card{display:flex;gap:16px;align-items:center}
-.profile-logo{width:74px;height:74px;border-radius:16px}
+.profile-logo{width:84px;height:84px;border-radius:50%;object-fit:cover}
 .profile-name{font-weight:900;font-size:1.2rem;color:var(--navy)}
 
 /* Overlay / toast / busy */

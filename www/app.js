@@ -1,8 +1,8 @@
 'use strict';
-/* NEVS DIGITAL ACADEMY v1.0.0 — lekòl anliy (Capacitor Android + web).
+/* NEVS DIGITAL ACADEMY v1.0.1 — lekòl anliy (Capacitor Android + web).
    Enskripsyon/koneksyon ak kòd email, kou videyo/dokiman, peman NatCash
    ak prèv foto, devwa, egzamen final, sètifika, panèl admin. UI an kreyòl. */
-const APP_VERSION = '1.0.0';
+const APP_VERSION = '1.0.1';
 const DEFAULT_SERVER_URL = 'https://nevs-academy-server.onrender.com';
 const LS = { token: 'nevsacademy_token', user: 'nevsacademy_user', server: 'nevsacademy_server', pending: 'nevsacademy_pending_auth' };
 
@@ -476,7 +476,7 @@ async function submitAssessment(kind) {
 
 /* ---------- sètifika ---------- */
 function certificateHtml(c) {
-  return `<div class="card" id="certificate-card"><h3>🎓 Sètifika</h3>
+  return `<div class="card" id="certificate-card"><h3><img src="logo.png" alt="" style="width:44px;height:44px;border-radius:50%;object-fit:cover;vertical-align:middle"> Sètifika</h3>
     <div id="certificate-zone"><p class="muted">N ap tcheke si w ka resevwa sètifika a...</p></div></div>`;
 }
 async function refreshCertificate() {
@@ -499,35 +499,54 @@ async function refreshCertificate() {
     $('#cert-png').addEventListener('click', () => downloadCertificate('png'));
   } catch (e) { zone.innerHTML = '<p class="muted">Sètifika a poko disponib.</p>'; }
 }
-function drawCertificate(cert) {
+function loadLogoImage() {
+  return new Promise(resolve => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => resolve(null);
+    img.src = 'logo.png';
+  });
+}
+async function drawCertificate(cert) {
   const W = 1600, H = 1131; // A4 paysage
   const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
   const x = cv.getContext('2d');
   x.fillStyle = '#fdfaf0'; x.fillRect(0, 0, W, H);
   x.strokeStyle = '#0a1940'; x.lineWidth = 10; x.strokeRect(36, 36, W - 72, H - 72);
   x.strokeStyle = '#d4a020'; x.lineWidth = 4; x.strokeRect(58, 58, W - 116, H - 116);
+  // Logo ofisyèl NEVS DIGITAL ACADEMY anlè nan mitan (sèk)
+  const logo = await loadLogoImage();
+  if (logo) {
+    const d = 205, cx = W / 2, cy = 185;
+    x.save();
+    x.beginPath(); x.arc(cx, cy, d / 2, 0, Math.PI * 2); x.closePath(); x.clip();
+    x.drawImage(logo, cx - d / 2, cy - d / 2, d, d);
+    x.restore();
+    x.strokeStyle = '#d4a020'; x.lineWidth = 5;
+    x.beginPath(); x.arc(cx, cy, d / 2, 0, Math.PI * 2); x.stroke();
+  }
   x.textAlign = 'center';
-  x.fillStyle = '#0a1940'; x.font = 'bold 54px Georgia, serif';
-  x.fillText('NEVS DIGITAL ACADEMY', W / 2, 180);
-  x.fillStyle = '#d4a020'; x.fillRect(W / 2 - 220, 212, 440, 5);
-  x.fillStyle = '#14203c'; x.font = 'bold 88px Georgia, serif';
-  x.fillText('SÈTIFIKA', W / 2, 340);
-  x.font = '36px Georgia, serif'; x.fillStyle = '#5b6a8a';
-  x.fillText('Nou sètifye ke', W / 2, 440);
-  x.fillStyle = '#0a1940'; x.font = 'bold 76px Georgia, serif';
-  x.fillText(String(cert.studentName || myName() || ''), W / 2, 545);
-  x.strokeStyle = '#d4a020'; x.lineWidth = 3;
-  x.beginPath(); x.moveTo(W / 2 - 420, 578); x.lineTo(W / 2 + 420, 578); x.stroke();
-  x.fillStyle = '#14203c'; x.font = '38px Georgia, serif';
-  x.fillText('te swiv epi pase avèk siksè kou', W / 2, 660);
-  x.font = 'bold 54px Georgia, serif'; x.fillStyle = '#12306e';
-  x.fillText(String(cert.courseTitle || (currentCourse && currentCourse.title) || ''), W / 2, 745);
+  x.fillStyle = '#0a1940'; x.font = 'bold 50px Georgia, serif';
+  x.fillText('NEVS DIGITAL ACADEMY', W / 2, 355);
+  x.fillStyle = '#d4a020'; x.fillRect(W / 2 - 220, 378, 440, 5);
+  x.fillStyle = '#14203c'; x.font = 'bold 80px Georgia, serif';
+  x.fillText('SÈTIFIKA', W / 2, 478);
   x.font = '34px Georgia, serif'; x.fillStyle = '#5b6a8a';
+  x.fillText('Nou sètifye ke', W / 2, 552);
+  x.fillStyle = '#0a1940'; x.font = 'bold 70px Georgia, serif';
+  x.fillText(String(cert.studentName || myName() || ''), W / 2, 640);
+  x.strokeStyle = '#d4a020'; x.lineWidth = 3;
+  x.beginPath(); x.moveTo(W / 2 - 420, 668); x.lineTo(W / 2 + 420, 668); x.stroke();
+  x.fillStyle = '#14203c'; x.font = '36px Georgia, serif';
+  x.fillText('te swiv epi pase avèk siksè kou', W / 2, 732);
+  x.font = 'bold 50px Georgia, serif'; x.fillStyle = '#12306e';
+  x.fillText(String(cert.courseTitle || (currentCourse && currentCourse.title) || ''), W / 2, 808);
+  x.font = '33px Georgia, serif'; x.fillStyle = '#5b6a8a';
   const bits = [];
   if (cert.scorePercent != null) bits.push('Nòt : ' + cert.scorePercent + '%');
   const issued = cert.issuedAt || cert.date;
   if (issued) bits.push('Dat : ' + String(issued).slice(0, 10));
-  x.fillText(bits.join('    •    '), W / 2, 830);
+  x.fillText(bits.join('    •    '), W / 2, 878);
   x.textAlign = 'left'; x.font = '30px Georgia, serif'; x.fillStyle = '#14203c';
   x.fillText('Direksyon NEVS DIGITAL ACADEMY', 130, 990);
   x.strokeStyle = '#0a1940'; x.beginPath(); x.moveTo(130, 950); x.lineTo(560, 950); x.stroke();
@@ -565,9 +584,9 @@ function canvasToPdfBlob(cv) {
   push(xref + 'trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n' + xrefPos + '\n%%EOF');
   return new Blob(parts, { type: 'application/pdf' });
 }
-function downloadCertificate(kind) {
+async function downloadCertificate(kind) {
   const cert = (currentCourse && currentCourse.certificateData) || {};
-  const cv = drawCertificate(cert);
+  const cv = await drawCertificate(cert);
   const base = 'Setifika-' + String(cert.courseTitle || 'NEVS').replace(/[^\wÀ-ÿ-]+/g, '-');
   if (kind === 'png') cv.toBlob(b => { triggerDownload(b, base + '.png'); toast('Sètifika imaj la telechaje 🎓'); }, 'image/png');
   else { triggerDownload(canvasToPdfBlob(cv), base + '.pdf'); toast('Sètifika PDF la telechaje 🎓'); }
