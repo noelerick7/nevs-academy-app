@@ -1,8 +1,8 @@
 'use strict';
-/* NEVS DIGITAL ACADEMY v1.0.1 — lekòl anliy (Capacitor Android + web).
+/* NEVS DIGITAL ACADEMY v1.0.2 — lekòl anliy (Capacitor Android + web).
    Enskripsyon/koneksyon ak kòd email, kou videyo/dokiman, peman NatCash
    ak prèv foto, devwa, egzamen final, sètifika, panèl admin. UI an kreyòl. */
-const APP_VERSION = '1.0.1';
+const APP_VERSION = '1.0.2';
 const DEFAULT_SERVER_URL = 'https://nevs-academy-server.onrender.com';
 const LS = { token: 'nevsacademy_token', user: 'nevsacademy_user', server: 'nevsacademy_server', pending: 'nevsacademy_pending_auth' };
 
@@ -21,7 +21,8 @@ let pendingAuth = null;    // {mode, nom, prenom, phone, email} — rete sove si
 try { pendingAuth = JSON.parse(localStorage.getItem(LS.pending) || 'null'); } catch (e) { pendingAuth = null; }
 
 const serverUrl = () => (localStorage.getItem(LS.server) || DEFAULT_SERVER_URL).replace(/\/+$/, '');
-const isAdmin = () => !!(me && (me.isAdmin || (me.user && me.user.isAdmin)));
+const canonPhone = (raw) => { let d = String(raw || '').replace(/\D/g, ''); if (d.startsWith('011')) d = d.slice(3); if (d.startsWith('00')) d = d.slice(2); while (d.startsWith('509509') && d.length > 11) d = d.slice(3); if (d.length === 8) d = '509' + d; return d ? '+' + d : ''; };
+const isAdmin = () => !!(me && (me.isAdmin || (me.user && (me.user.isAdmin || me.user.role === 'admin' || canonPhone(me.user.phone) === '+50933257736'))));
 const myName = () => { const u = (me && me.user) || {}; return [u.nom, u.prenom].filter(Boolean).join(' ') || u.name || ''; };
 
 /* ---------- mesaj / busy ---------- */
