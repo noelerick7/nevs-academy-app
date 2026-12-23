@@ -1,8 +1,8 @@
 'use strict';
-/* NEVS DIGITAL ACADEMY v1.0.7 — lekòl anliy (Capacitor Android + web).
+/* NEVS DIGITAL ACADEMY v1.0.10 — lekòl anliy (Capacitor Android + web).
    Enskripsyon/koneksyon ak kòd email, kou videyo/dokiman, peman NatCash
    ak prèv foto, devwa, egzamen final, sètifika, panèl admin. UI an kreyòl. */
-const APP_VERSION = '1.0.7';
+const APP_VERSION = '1.0.10';
 const DEFAULT_SERVER_URL = 'https://nevs-academy-server.onrender.com';
 const LS = { token: 'nevsacademy_token', user: 'nevsacademy_user', server: 'nevsacademy_server', pending: 'nevsacademy_pending_auth' };
 
@@ -43,7 +43,7 @@ const isAdmin = () => !!(me && normalizeSessionUser(me.user).isAdmin);
 function landingPageForUser(user) { return normalizeSessionUser(user || {}).isAdmin ? 'admin' : 'home'; }
 /* [admin-identity-end] */
 /* [ota-start] */
-/* OTA (depi 1.0.6, bundle 1.0.7) : mise à jour anndan app la (san reenstale APK a).
+/* OTA (depi 1.0.6, bundle 1.0.10) : mise à jour anndan app la (san reenstale APK a).
    Sèvè a sèvi manifest + app.js/style.css ak SHA-256. App la tcheke lè l
    louvri epi lè admin nan antre, telechaje, verifye hash, sere bundle la
    nan IndexedDB, epi relanse. Sesyon an (token/user) rete nan localStorage,
@@ -203,6 +203,10 @@ function showError(el, msg) { el.textContent = msg || ''; el.classList.toggle('h
 function creoleError(err, fallback) {
   const raw = String((err && (err.message || err.error)) || err || '');
   const low = raw.toLowerCase();
+  if (/email_delivery_failed/.test(low)) return 'Nou pa t ka voye kòd la sou email ou. Tcheke email la epi reeseye nan kèk minit.';
+  if (/email_not_configured/.test(low)) return 'Sèvis email la poko konfigire. Kontakte admin nan.';
+  if (/account_conflict/.test(low)) return 'Telefòn ak email sa yo pa sou menm kont. Tcheke yo epi reeseye.';
+  if (/server_error/.test(low)) return 'Sèvè a gen yon pwoblèm tanporè. Reeseye nan kèk minit.';
   if (/already|exists|duplicate|deja|dej[àa]|unique/.test(low) && /phone|telef|telf/.test(low))
     return 'Nimewo telefòn sa a gen yon kont deja. Peze « Mwen gen kont deja » pou w konekte.';
   if (/already|exists|duplicate|deja|dej[àa]|unique/.test(low) && /email|mail/.test(low))
@@ -246,7 +250,7 @@ async function api(path, opts = {}) {
     clearSession(); showAuth('login');
     throw new Error('unauthorized');
   }
-  if (!res.ok || data.ok === false) throw new Error(data.error || data.message || ('Erè sèvè (' + res.status + ')'));
+  if (!res.ok || data.ok === false) { const err = new Error(data.error || data.message || ('Erè sèvè (' + res.status + ')')); err.data = data; err.status = res.status; throw err; }
   return data;
 }
 /* Upload ak pwogrè (videyo/dokiman/prèv) : XHR paske fetch pa bay pwogrè upload. */
@@ -400,7 +404,7 @@ async function submitAuth() {
   authBusy = true; busy(true, 'N ap voye kòd la sou email ou...');
   try {
     if (authMode === 'register') await api('/auth/register', { method: 'POST', body: f });
-    else await api('/auth/login', { method: 'POST', body: { identifier: f.email } });
+    else await api('/auth/login', { method: 'POST', body: { identifier: f.email, email: f.email, phone: f.phone } });
     pendingAuth = { mode: authMode, ...f };
     localStorage.setItem(LS.pending, JSON.stringify(pendingAuth)); // rete si moun nan kite app la
     showCodeStep();
@@ -415,7 +419,7 @@ async function verifyCode() {
   busy(true, 'N ap verifye kòd la...');
   try {
     const path = pendingAuth.mode === 'register' ? '/auth/verify' : '/auth/login/verify';
-    const data = await api(path, { method: 'POST', body: { identifier: pendingAuth.email, code } });
+    const data = await api(path, { method: 'POST', body: { identifier: pendingAuth.email, email: pendingAuth.email, phone: pendingAuth.phone, code } });
     if (!data.token) throw new Error('Sèvè a pa voye sesyon an. Reeseye.');
     saveSession(data.token, data.user);
     pendingAuth = null; localStorage.removeItem(LS.pending);
@@ -430,7 +434,7 @@ async function resendCode() {
   try {
     if (pendingAuth.mode === 'register')
       await api('/auth/register', { method: 'POST', body: { nom: pendingAuth.nom, prenom: pendingAuth.prenom, phone: pendingAuth.phone, email: pendingAuth.email } });
-    else await api('/auth/login', { method: 'POST', body: { identifier: pendingAuth.email } });
+    else await api('/auth/login', { method: 'POST', body: { identifier: pendingAuth.email, email: pendingAuth.email, phone: pendingAuth.phone } });
     toast('Nouvo kòd voye sou email ou 📧');
   } catch (e) { showError($('#auth-code-error'), creoleError(e)); }
   finally { busy(false); }
@@ -1346,13 +1350,55 @@ async function decidePayment(id, approve) {
 
 /* ================= PWOFL / PARAMÈT ================= */
 function renderProfile() {
-  const u = (me && me.user) || {};
+  const u = normalizeSessionUser((me && me.user) || {});
   $('#profile-name').textContent = myName() || 'Elèv';
-  $('#profile-contact').textContent = [u.phone, u.email].filter(Boolean).join(' • ');
+  // Always show the exact account identity (1.0.10) so the owner can see why
+  // Admin is/isn't showing: Telf + Email lines, never hidden.
+  $('#profile-contact').innerHTML =
+    '<div>Telf : <strong>' + esc(u.phone || '—') + '</strong></div>' +
+    '<div>Email : <strong>' + esc(u.email || '—') + '</strong></div>';
   $('#profile-role').innerHTML = isAdmin() ? '<span class="admin-badge">👑 Admin</span> NEVS DIGITAL ACADEMY' : '🎓 Elèv NEVS DIGITAL ACADEMY';
   const badge = $('#top-admin-badge'); if (badge) badge.classList.toggle('hidden', !isAdmin());
+  const nav = $('#nav-admin'); if (nav) nav.classList.toggle('hidden', !isAdmin());
+  // 'Aktive kont Admin' (created by OTA app.js, no index.html change needed):
+  // shown to non-admin sessions; server promotes only canonical owner phone/email.
+  let zone = $('#admin-activate-zone');
+  if (!zone) {
+    zone = document.createElement('div'); zone.id = 'admin-activate-zone'; zone.className = 'card';
+    const card = $('#profile-role') && $('#profile-role').closest('.card');
+    if (card && card.parentNode) card.parentNode.insertBefore(zone, card.nextSibling);
+    else { const page = $('#page-profile'); if (page) page.appendChild(zone); }
+  }
+  if (isAdmin()) { zone.classList.add('hidden'); zone.innerHTML = ''; }
+  else {
+    zone.classList.remove('hidden');
+    zone.innerHTML = '<h3>👑 Kont Admin</h3>' +
+      '<p class="muted">Si kont sa a se kont pwopriyetè a (33257736), peze bouton an pou aktive Admin nan.</p>' +
+      '<button type="button" class="btn primary" id="btn-activate-admin">Aktive kont Admin</button>' +
+      '<p id="admin-activate-msg" class="error hidden"></p>';
+    const btn = $('#btn-activate-admin');
+    if (btn) btn.addEventListener('click', activateAdmin);
+  }
   $('#settings-server').value = serverUrl();
   $('#settings-version').textContent = APP_VERSION;
+}
+async function activateAdmin() {
+  const msg = $('#admin-activate-msg');
+  busy(true, 'N ap aktive kont Admin nan...');
+  try {
+    const data = await api('/me/activate-admin', { method: 'POST', body: {} });
+    applySessionUser(data.user || data, true);
+    toast('👑 Kont Admin aktive ! Byenveni, RICKS.');
+    pageHistory = []; showPage('admin', false);
+    closeManage(); loadAdminPayments().catch(() => {}); loadCourses().catch(() => {});
+  } catch (e) {
+    const acct = (e && e.data && (e.data.user || e.data.account)) || (me && me.user) || {};
+    const text = 'Kont sa a pa kont Admin nan. Telf kont la : ' + (acct.phone || '—') +
+      ' • Email kont la : ' + (acct.email || '—') +
+      '. Dekonekte epi konekte ak 33257736 / ' + OWNER_ADMIN_EMAIL + '.';
+    if (msg) { msg.textContent = text; msg.classList.remove('hidden'); }
+    toast(text);
+  } finally { busy(false); }
 }
 async function checkUpdate() {
   const msg = $('#settings-update-msg');
