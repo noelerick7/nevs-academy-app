@@ -1,8 +1,8 @@
 'use strict';
-/* NEVS DIGITAL ACADEMY v1.0.2 — lekòl anliy (Capacitor Android + web).
+/* NEVS DIGITAL ACADEMY v1.0.3 — lekòl anliy (Capacitor Android + web).
    Enskripsyon/koneksyon ak kòd email, kou videyo/dokiman, peman NatCash
    ak prèv foto, devwa, egzamen final, sètifika, panèl admin. UI an kreyòl. */
-const APP_VERSION = '1.0.2';
+const APP_VERSION = '1.0.3';
 const DEFAULT_SERVER_URL = 'https://nevs-academy-server.onrender.com';
 const LS = { token: 'nevsacademy_token', user: 'nevsacademy_user', server: 'nevsacademy_server', pending: 'nevsacademy_pending_auth' };
 
@@ -24,6 +24,59 @@ const serverUrl = () => (localStorage.getItem(LS.server) || DEFAULT_SERVER_URL).
 const canonPhone = (raw) => { let d = String(raw || '').replace(/\D/g, ''); if (d.startsWith('011')) d = d.slice(3); if (d.startsWith('00')) d = d.slice(2); while (d.startsWith('509509') && d.length > 11) d = d.slice(3); if (d.length === 8) d = '509' + d; return d ? '+' + d : ''; };
 const isAdmin = () => !!(me && (me.isAdmin || (me.user && (me.user.isAdmin || me.user.role === 'admin' || canonPhone(me.user.phone) === '+50933257736'))));
 const myName = () => { const u = (me && me.user) || {}; return [u.nom, u.prenom].filter(Boolean).join(' ') || u.name || ''; };
+
+/* [sessions-start] */
+// Sesyon kou a : chak sesyon gen videyo/dokiman (lessons) + devwa/egzamen
+// (assignments). Sèvè a bay sessions[] {id,title,number,sortOrder,lessons,assignments}.
+// Si pa gen sesyon, tout kontni an groupe anba « Session 1 » (fallback).
+function sessionLabel(session, index) {
+  const n = session && session.number != null ? session.number : (index + 1);
+  const title = session && session.title ? String(session.title).trim() : '';
+  if (!title || new RegExp('^session\\s*' + n + '$', 'i').test(title)) return 'Session ' + n;
+  return 'Session ' + n + ' — ' + title;
+}
+function normalizeSessions(rawSessions, fallbackLessons, fallbackAssignments) {
+  const lessons = fallbackLessons || [];
+  const assignments = fallbackAssignments || [];
+  if (!Array.isArray(rawSessions) || !rawSessions.length) {
+    return [{ id: null, title: '', number: 1, sortOrder: 1, lessons, assignments, isFallback: true }];
+  }
+  const sessions = rawSessions.map((s, i) => ({
+    id: s.id != null ? s.id : null, title: s.title || '',
+    number: s.number != null ? s.number : i + 1,
+    sortOrder: s.sortOrder != null ? s.sortOrder : (s.number != null ? s.number : i + 1),
+    lessons: Array.isArray(s.lessons) ? [...s.lessons] : [],
+    assignments: Array.isArray(s.assignments) ? [...s.assignments]
+      : (Array.isArray(s.assessments) ? [...s.assessments] : []),
+    isFallback: false, _idx: i
+  })).sort((a, b) => (a.sortOrder - b.sortOrder) || (a.number - b.number) || (a._idx - b._idx));
+  sessions.forEach(s => delete s._idx);
+  // Kontni ki pa nan okenn sesyon (ansyen leson/devwa) pa dwe disparèt :
+  // leson yo ale nan premye sesyon an, egzamen an nan dènye sesyon an.
+  const keyOf = x => x && x.id != null ? 'id:' + x.id : 't:' + ((x && x.kind) || '') + ':' + ((x && x.title) || '');
+  const inSessions = new Set();
+  sessions.forEach(s => {
+    s.lessons.forEach(l => inSessions.add(keyOf(l)));
+    s.assignments.forEach(a => inSessions.add(keyOf(a)));
+  });
+  lessons.filter(l => !inSessions.has(keyOf(l))).forEach(l => sessions[0].lessons.push(l));
+  assignments.filter(a => !inSessions.has(keyOf(a))).forEach(a =>
+    (a.kind === 'exam' ? sessions[sessions.length - 1] : sessions[0]).assignments.push(a));
+  return sessions;
+}
+// Egzamen final la : dènye egzamen nan dènye sesyon an (oswa dènye egzamen kou a).
+function findFinalExam(sessions) {
+  if (!Array.isArray(sessions) || !sessions.length) return null;
+  const examsIn = s => (s.assignments || []).filter(a => a.kind === 'exam');
+  const inLast = examsIn(sessions[sessions.length - 1]);
+  if (inLast.length) return inLast[inLast.length - 1];
+  for (let i = sessions.length - 1; i >= 0; i--) {
+    const e = examsIn(sessions[i]);
+    if (e.length) return e[e.length - 1];
+  }
+  return null;
+}
+/* [sessions-end] */
 
 /* ---------- mesaj / busy ---------- */
 let toastTimer = null;
@@ -313,6 +366,11 @@ async function openCourse(id) {
         const mine = await api('/my/submissions?courseId=' + encodeURIComponent(id));
         const subs = mine.submissions || [];
         const latest = aid => subs.find(x => String(x.assessmentId) === String(aid)) || null;
+        currentCourse.resultsByAssessment = {};
+        currentCourse.sessions.forEach(s => s.assignments.forEach(a => {
+          const r = latest(a.id);
+          if (r) currentCourse.resultsByAssessment[String(a.id)] = r;
+        }));
         if (currentCourse.devoir) currentCourse.devoirResult = latest(currentCourse.devoir.id);
         if (currentCourse.exam) currentCourse.examResult = latest(currentCourse.exam.id);
       } catch (e) { /* nòt yo pa anpeche kou a louvri */ }
@@ -324,15 +382,19 @@ async function openCourse(id) {
 }
 function normalizeCourseDetail(data, id) {
   const c = data.course || data;
-  // Sèvè a : {course, lessons, assessments:[{id,kind,title,passPercent,maxScore,questionCount}]}
-  // (assessments vid si kou a poko peye). Si admin nan kreye plizyè devwa/egzamen,
-  // app la montre dènye a ki kreye pou chak kalite.
+  // Sèvè a : {course, sessions:[{id,title,number,sortOrder,lessons,assignments}],
+  // lessons, assessments:[{id,kind,title,passPercent,maxScore,questionCount}]}
+  // (vid si kou a poko peye). Si pa gen sesyon, tout bagay groupe anba Session 1.
   const summaries = data.assessments || c.assessments || [];
-  const ofKind = kind => summaries.filter(a => a.kind === kind).pop() || null;
+  const sessions = normalizeSessions(data.sessions || c.sessions,
+    data.lessons || c.lessons || [], summaries);
+  const allAssignments = sessions.flatMap(s => s.assignments);
+  const ofKind = kind => allAssignments.filter(a => a.kind === kind).pop() || null;
   return {
     ...c, id: c.id || id,
     price: c.priceHtg ?? c.price,
-    lessons: data.lessons || c.lessons || [],
+    sessions,
+    lessons: sessions.flatMap(s => s.lessons),
     devoir: ofKind('devoir'),
     exam: ofKind('exam'),
     paymentStatus: c.paymentStatus ?? data.paymentStatus ?? null,
@@ -343,7 +405,8 @@ function normalizeCourseDetail(data, id) {
     paymentInstructions: data.paymentInstructions || c.paymentInstructions || '',
     certificate: null,
     devoirResult: null,
-    examResult: null
+    examResult: null,
+    resultsByAssessment: {}
   };
 }
 function renderCourseDetail() {
@@ -353,7 +416,7 @@ function renderCourseDetail() {
     <div class="course-meta"><span class="price">${priceHTG(c.priceHtg ?? c.price)}</span>
     <span class="status ${st.key}">${st.label}</span></div>`;
   if (st.key !== 'paid') html += paymentHtml(c, st);
-  else html += lessonsHtml(c) + assessmentHtml(c, 'devoir') + assessmentHtml(c, 'exam') + certificateHtml(c);
+  else html += sessionsHtml(c);
   $('#course-detail').innerHTML = html;
   bindCourseDetail(c, st);
 }
@@ -377,16 +440,38 @@ function paymentHtml(c, st) {
     <button id="pay-submit" class="btn gold big">Voye prèv peman an</button></div>`;
 }
 
-function lessonsHtml(c) {
-  if (!c.lessons.length) return `<div class="card"><h3>Leson yo</h3><p class="muted">Poko gen leson nan kou sa a. Retounen pita.</p></div>`;
-  return `<div class="card"><h3>Leson yo</h3>` + c.lessons.map((l, i) => `
-    <button class="lesson-item" data-lesson="${i}">
-      <span class="lesson-ico">${l.kind === 'document' ? '📄' : l.kind === 'text' ? '📝' : '🎬'}</span>
-      <span>${esc(l.title || l.name || ('Leson ' + (i + 1)))}</span>
-    </button>`).join('') + `<div id="lesson-viewer"></div></div>`;
+/* Kou elèv la groupe pa sesyon : Session 1, Session 2... Chak sesyon gen
+   videyo/dokiman li, devwa li ak egzamen li. Nòt sètifika a parèt apre
+   egzamen final la, nan dènye sesyon an. */
+function sessionsHtml(c) {
+  const finalExam = findFinalExam(c.sessions);
+  let certificatePlaced = false;
+  return c.sessions.map((s, si) => {
+    const lessons = s.lessons.map(l => `
+      <button class="lesson-item" data-lesson="${c.lessons.indexOf(l)}" data-session="${si}">
+        <span class="lesson-ico">${l.kind === 'document' ? '📄' : l.kind === 'text' ? '📝' : '🎬'}</span>
+        <span>${esc(l.title || l.name || 'Leson')}</span>
+      </button>`).join('');
+    const assignments = s.assignments.map(a => {
+      let h = assignmentHtml(a, c.resultsByAssessment[String(a.id)] || null);
+      if (finalExam && String(a.id) === String(finalExam.id) && !certificatePlaced) {
+        h += certificateHtml(c); certificatePlaced = true;
+      }
+      return h;
+    }).join('');
+    let certificate = '';
+    if (si === c.sessions.length - 1 && !certificatePlaced) {
+      certificate = certificateHtml(c); certificatePlaced = true;
+    }
+    return `<section class="card session-card">
+      <h3 class="session-title">${esc(sessionLabel(s, si))}</h3>
+      ${s.lessons.length ? lessons : '<p class="muted">Poko gen videyo oswa dokiman nan sesyon sa a.</p>'}
+      <div class="lesson-viewer" id="lesson-viewer-${si}"></div>
+      ${assignments}${certificate}</section>`;
+  }).join('');
 }
-function openLesson(l) {
-  const v = $('#lesson-viewer'); if (!v || !l) return;
+function openLesson(l, viewer) {
+  const v = viewer || $('#lesson-viewer-0'); if (!v || !l) return;
   if (l.kind === 'text') {
     v.innerHTML = `<h3>📝 ${esc(l.title || 'Leson')}</h3><p>${esc(l.textContent || '')}</p>`;
     v.scrollIntoView({ behavior: 'smooth' });
@@ -409,23 +494,22 @@ function openLesson(l) {
 }
 
 /* ---------- devwa / egzamen final ---------- */
-function assessmentHtml(c, kind) {
-  const meta = kind === 'devoir' ? c.devoir : c.exam;
-  const result = kind === 'devoir' ? c.devoirResult : c.examResult;
-  const title = kind === 'devoir' ? '📝 Devwa' : '🏆 Egzamen final';
-  if (!meta && !result) return `<div class="card"><h3>${title}</h3><p class="muted">Poko disponib.</p></div>`;
-  let html = `<div class="card"><h3>${title}${meta && meta.title ? ' — ' + esc(meta.title) : ''}</h3>`;
+function assignmentHtml(a, result) {
+  const kind = a.kind === 'exam' ? 'exam' : 'devoir';
+  const title = kind === 'exam' ? '🏆 Egzamen final' : '📝 Devwa';
+  let html = `<div class="assessment-block"><h4>${title}${a.title ? ' — ' + esc(a.title) : ''}</h4>`;
   if (result) html += `<p class="score">Nòt ou : ${esc(result.score ?? '')} / ${esc(result.maxScore ?? '')} pwen (${esc(result.percent ?? '')}%)${result.passed ? ' — Ou pase ✅' : ''}</p>`;
-  html += `<div id="${kind}-zone"><button class="btn primary" id="${kind}-start">${result ? 'Refè l' : 'Kòmanse'}</button></div></div>`;
+  html += `<div class="assessment-zone" data-assessment-zone="${esc(a.id)}" data-kind="${kind}">
+    <button class="btn ${kind === 'exam' ? 'gold' : 'primary'}" data-assessment-start="${esc(a.id)}" data-kind="${kind}">${result ? 'Refè l' : 'Kòmanse'}</button>
+    </div></div>`;
   return html;
 }
-async function startAssessment(kind) {
-  const zone = $('#' + kind + '-zone');
+async function startAssessment(zone) {
+  if (!zone) return;
+  const kind = zone.dataset.kind;
   busy(true, 'N ap chaje kesyon yo...');
   try {
-    const meta = kind === 'devoir' ? currentCourse.devoir : currentCourse.exam;
-    if (!meta || !meta.id) { zone.innerHTML = '<p class="muted">Poko disponib.</p>'; return; }
-    const data = await api('/assessments/' + encodeURIComponent(meta.id));
+    const data = await api('/assessments/' + encodeURIComponent(zone.dataset.assessmentZone));
     const assessment = data.assessment || {};
     const questions = assessment.questions || [];
     if (!questions.length) { zone.innerHTML = '<p class="muted">Poko gen kesyon.</p>'; return; }
@@ -433,30 +517,31 @@ async function startAssessment(kind) {
       <div class="question" data-q="${i}">
         <div class="q-text">${i + 1}. ${esc(q.prompt)} <span class="q-points">(${esc(q.points ?? 1)} pwen)</span></div>
         ${q.type === 'mcq'
-          ? (q.options || []).map((ch, j) => `<label class="choice"><input type="radio" name="${kind}-q${i}" value="${j}"><span>${esc(ch)}</span></label>`).join('')
-          : `<textarea id="${kind}-q${i}-text" rows="3" placeholder="Ekri repons ou la..."></textarea>`}
+          ? (q.options || []).map((ch, j) => `<label class="choice"><input type="radio" name="a-${esc(zone.dataset.assessmentZone)}-q${i}" value="${j}"><span>${esc(ch)}</span></label>`).join('')
+          : `<textarea class="answer-text" rows="3" placeholder="Ekri repons ou la..."></textarea>`}
       </div>`).join('') +
-      `<p id="${kind}-error" class="error hidden"></p>
-       <button class="btn gold big" id="${kind}-submit">Voye repons yo</button>`;
-    zone.dataset.assessmentId = assessment.id || meta.id;
+      `<p class="error assessment-error hidden"></p>
+       <button class="btn gold big assessment-submit">Voye repons yo</button>`;
+    zone.dataset.assessmentId = assessment.id || zone.dataset.assessmentZone;
     zone.dataset.questions = JSON.stringify(questions.map(q => ({ id: q.id, type: q.type })));
-    $('#' + kind + '-submit').addEventListener('click', () => submitAssessment(kind));
+    zone.querySelector('.assessment-submit').addEventListener('click', () => submitAssessment(zone));
   } catch (e) { toast(creoleError(e, 'Nou pa ka chaje kesyon yo.')); }
   finally { busy(false); }
 }
-async function submitAssessment(kind) {
-  const zone = $('#' + kind + '-zone');
+async function submitAssessment(zone) {
+  const kind = zone.dataset.kind;
   const questions = JSON.parse(zone.dataset.questions || '[]');
+  const rows = zone.querySelectorAll('.question');
   const answers = [];
   for (let i = 0; i < questions.length; i++) {
     const q = questions[i];
     if (q.type === 'mcq') {
-      const sel = zone.querySelector(`input[name="${kind}-q${i}"]:checked`);
-      if (!sel) return showError($('#' + kind + '-error'), 'Reponn tout kesyon yo anvan w voye (kesyon ' + (i + 1) + ').');
+      const sel = rows[i] && rows[i].querySelector('input[type="radio"]:checked');
+      if (!sel) return showError(zone.querySelector('.assessment-error'), 'Reponn tout kesyon yo anvan w voye (kesyon ' + (i + 1) + ').');
       answers.push({ questionId: q.id, choiceIndex: Number(sel.value) });
     } else {
-      const val = ($('#' + kind + '-q' + i + '-text') || {}).value || '';
-      if (!val.trim()) return showError($('#' + kind + '-error'), 'Reponn tout kesyon yo anvan w voye (kesyon ' + (i + 1) + ').');
+      const val = (rows[i] && rows[i].querySelector('.answer-text') || {}).value || '';
+      if (!val.trim()) return showError(zone.querySelector('.assessment-error'), 'Reponn tout kesyon yo anvan w voye (kesyon ' + (i + 1) + ').');
       answers.push({ questionId: q.id, text: val.trim() });
     }
   }
@@ -468,16 +553,19 @@ async function submitAssessment(kind) {
     zone.innerHTML = `<p class="score">🎉 Nòt ou : ${esc(r.score ?? 0)} / ${esc(r.maxScore ?? '')} pwen (${esc(r.percent ?? '')}%)</p>
       ${r.pendingManual ? '<p>Gen repons tèks admin nan dwe korije manyèlman.</p>' : ''}
       ${r.passed === true ? '<p>Ou pase ! ✅</p>' : r.passed === false ? '<p>Ou poko pase. Revize leson yo epi reeseye.</p>' : ''}
-      <button class="btn" id="${kind}-again">Refè l</button>`;
-    $('#' + kind + '-again').addEventListener('click', () => startAssessment(kind));
+      <button class="btn assessment-again">Refè l</button>`;
+    zone.querySelector('.assessment-again').addEventListener('click', () => startAssessment(zone));
     if (kind === 'exam') refreshCertificate();
-  } catch (e) { showError($('#' + kind + '-error'), creoleError(e)); }
+  } catch (e) { showError(zone.querySelector('.assessment-error'), creoleError(e)); }
   finally { busy(false); }
 }
 
 /* ---------- sètifika ---------- */
 function certificateHtml(c) {
-  return `<div class="card" id="certificate-card"><h3><img src="logo.png" alt="" style="width:44px;height:44px;border-radius:50%;object-fit:cover;vertical-align:middle"> Sètifika</h3>
+  const lastIdx = c.sessions.length - 1;
+  const lastLabel = sessionLabel(c.sessions[lastIdx], lastIdx);
+  return `<div class="assessment-block" id="certificate-card"><h4><img src="logo.png" alt="" style="width:44px;height:44px;border-radius:50%;object-fit:cover;vertical-align:middle"> Sètifika</h4>
+    <p class="cert-note">🎓 Nòt : sètifika a ap disponib apre w pase egzamen final la, nan dènye sesyon an (${esc(lastLabel)}).</p>
     <div id="certificate-zone"><p class="muted">N ap tcheke si w ka resevwa sètifika a...</p></div></div>`;
 }
 async function refreshCertificate() {
@@ -595,10 +683,10 @@ async function downloadCertificate(kind) {
 
 function bindCourseDetail(c, st) {
   $$('#course-detail .lesson-item').forEach(el =>
-    el.addEventListener('click', () => openLesson(c.lessons[Number(el.dataset.lesson)])));
-  const ds = $('#devoir-start'), es = $('#exam-start');
-  if (ds) ds.addEventListener('click', () => startAssessment('devoir'));
-  if (es) es.addEventListener('click', () => startAssessment('exam'));
+    el.addEventListener('click', () =>
+      openLesson(c.lessons[Number(el.dataset.lesson)], $('#lesson-viewer-' + el.dataset.session))));
+  $$('#course-detail [data-assessment-start]').forEach(b =>
+    b.addEventListener('click', () => startAssessment(b.closest('.assessment-zone'))));
   if (st.key === 'paid') refreshCertificate();
   const recheck = $('#pay-recheck');
   if (recheck) recheck.addEventListener('click', async () => { await loadCourses(); openCourse(c.id); });
@@ -627,6 +715,8 @@ function bindCourseDetail(c, st) {
 /* ================= ADMIN ================= */
 let editingCourseId = null;
 let manageCourseId = null;
+let manageSessions = [];
+let editingSessionId = null;
 
 function renderAdminCourses() {
   const zone = $('#admin-courses'); if (!zone) return;
@@ -696,6 +786,8 @@ function deleteCourse(id) {
 /* ---------- jere yon kou (leson, devwa, egzamen, elèv) ---------- */
 async function openManage(id) {
   manageCourseId = id;
+  manageSessions = [];
+  editingSessionId = null;
   const c = courses.find(x => String(x.id) === String(id)) || {};
   const zone = $('#admin-manage');
   zone.classList.remove('hidden');
@@ -704,61 +796,290 @@ async function openManage(id) {
   zone.innerHTML = `
     <button class="btn ghost back-btn" id="manage-back">← Retounen nan kou yo</button>
     <h3>Jere : ${esc(c.title || '')}</h3>
-    <div class="card"><h3>🎬 Ajoute yon videyo (soti nan galri telefòn ou)</h3>
-      <label>Tit leson an<input id="lesson-video-title" placeholder="Egzanp : Leson 1 — Entwodiksyon"></label>
-      <label>Videyo a<input id="lesson-video-file" type="file" accept="video/*"></label>
+    <div class="card"><h3>📚 Sesyon kou a (Session 1, Session 2...)</h3>
+      <p class="muted">Chak sesyon gen videyo, dokiman, devwa ak egzamen pa l.
+        Egzamen final la ale nan dènye sesyon an ; sètifika a vini apre l.</p>
+      <label>Tit sesyon an (opsyonèl)<input id="session-title" placeholder="Egzanp : Entwodiksyon"></label>
+      <div class="row">
+        <button class="btn primary" id="session-save">Kreye sesyon an</button>
+        <button class="btn hidden" id="session-cancel">Anile</button>
+      </div>
+      <div id="manage-sessions"><p class="muted">N ap chaje sesyon yo...</p></div></div>
+    <div class="card"><h3>🎬 Ajoute yon videyo oswa plizyè videyo (soti nan galri telefòn ou)</h3>
+      <label>Sesyon an<select id="lesson-video-session" class="session-select"></select></label>
+      <label>Tit leson an<input id="lesson-video-title" placeholder="Egzanp : Leson (si w chwazi plizyè videyo, nimewo ap ajoute : Leson 1, Leson 2...)"></label>
+      <label>Videyo yo — ou ka chwazi plizyè an menm tan<input id="lesson-video-file" type="file" accept="video/*" multiple></label>
+      <p class="muted">Si w chwazi plizyè videyo, yo ap monte youn apre lòt, ak pwogrè chak videyo.</p>
       <progress id="lesson-video-progress" class="hidden" max="100" value="0"></progress>
-      <button class="btn primary" id="lesson-video-add">Voye videyo a</button></div>
+      <p id="lesson-video-status" class="upload-status"></p>
+      <button class="btn primary" id="lesson-video-add">Voye videyo yo</button></div>
     <div class="card"><h3>📄 Ajoute yon dokiman (soti nan telefòn ou)</h3>
+      <label>Sesyon an<select id="lesson-doc-session" class="session-select"></select></label>
       <label>Tit dokiman an<input id="lesson-doc-title" placeholder="Egzanp : Sipò kou — Chapit 1"></label>
       <label>Dokiman an (PDF, imaj...)<input id="lesson-doc-file" type="file" accept=".pdf,image/*,.doc,.docx,.ppt,.pptx"></label>
       <progress id="lesson-doc-progress" class="hidden" max="100" value="0"></progress>
+      <p id="lesson-doc-status" class="upload-status"></p>
       <button class="btn primary" id="lesson-doc-add">Voye dokiman an</button></div>
-    <div class="card"><h3>Leson ki deja nan kou a</h3><div id="manage-lessons"><p class="muted">N ap chaje...</p></div></div>
+    <div class="card"><h3>Leson ki deja nan kou a (pa sesyon)</h3><div id="manage-lessons"><p class="muted">N ap chaje...</p></div></div>
     <div class="card" id="builder-devoir"></div>
     <div class="card" id="builder-exam"></div>
     <div class="card"><h3>🎓 Elèv kou a (peman + nòt)</h3><div id="manage-students"><p class="muted">N ap chaje...</p></div></div>`;
   $('#manage-back').addEventListener('click', closeManage);
+  $('#session-save').addEventListener('click', saveSession);
+  $('#session-cancel').addEventListener('click', resetSessionForm);
   $('#lesson-video-add').addEventListener('click', () => addLesson('video'));
   $('#lesson-doc-add').addEventListener('click', () => addLesson('document'));
   renderQuestionBuilder('devoir', '📝 Kreye / modifye devwa a');
   renderQuestionBuilder('exam', '🏆 Kreye / modifye egzamen final la');
   window.scrollTo(0, 0);
-  loadManageLessons(id); loadManageStudents(id);
+  loadManageCourse(id); loadManageStudents(id);
 }
 function closeManage() {
   manageCourseId = null;
+  manageSessions = [];
+  editingSessionId = null;
   $('#admin-manage').classList.add('hidden');
   $('#admin-tab-courses').classList.remove('hidden');
 }
-async function loadManageLessons(id) {
-  const zone = $('#manage-lessons'); if (!zone) return;
+/* Chaje detay kou a (sesyon + leson + devwa/egzamen) pou panèl admin nan. */
+async function loadManageCourse(id, preferredSelects) {
   try {
     const data = await api('/courses/' + encodeURIComponent(id));
-    const lessons = data.lessons || (data.course && data.course.lessons) || [];
-    zone.innerHTML = lessons.length ? lessons.map(l =>
-      `<div class="student-row"><span>${l.kind === 'document' ? '📄' : l.kind === 'text' ? '📝' : '🎬'} ${esc(l.title || '')}</span></div>`).join('')
-      : '<p class="muted">Poko gen leson.</p>';
-  } catch (e) { zone.innerHTML = '<p class="muted">' + esc(creoleError(e)) + '</p>'; }
+    const course = data.course || data;
+    manageSessions = normalizeSessions(data.sessions || course.sessions,
+      data.lessons || course.lessons || [], data.assessments || course.assessments || []);
+    renderManageSessions(preferredSelects);
+    renderManageLessonsGrouped();
+  } catch (e) {
+    const msg = '<p class="muted">' + esc(creoleError(e)) + '</p>';
+    const s = $('#manage-sessions'), l = $('#manage-lessons');
+    if (s) s.innerHTML = msg;
+    if (l) l.innerHTML = msg;
+  }
 }
-async function addLesson(type) {
-  const titleEl = $(type === 'video' ? '#lesson-video-title' : '#lesson-doc-title');
-  const fileEl = $(type === 'video' ? '#lesson-video-file' : '#lesson-doc-file');
-  const bar = $(type === 'video' ? '#lesson-video-progress' : '#lesson-doc-progress');
-  const file = fileEl.files[0];
-  if (!file) return toast(type === 'video' ? 'Chwazi yon videyo nan galri ou anvan.' : 'Chwazi yon dokiman anvan.');
-  const title = titleEl.value.trim() || file.name.replace(/\.[^.]+$/, '');
-  bar.classList.remove('hidden'); bar.value = 0;
+const realSessions = () => manageSessions.filter(s => !s.isFallback);
+/* Mete lis sesyon an nan tout select « Sesyon an » (videyo/dokiman/devwa/egzamen),
+   san efase chwa admin nan te deja fè a. Egzamen an chwazi dènye sesyon an pa defo. */
+function updateSessionSelects(preferred) {
+  const real = realSessions();
+  $$('.session-select').forEach(sel => {
+    const want = (preferred && preferred[sel.id]) ?? sel.value;
+    sel.innerHTML = real.length
+      ? real.map((s, i) => `<option value="${esc(s.id)}">${esc(sessionLabel(s, i))}</option>`).join('')
+      : '<option value="">Session 1 (poko gen sesyon kreye)</option>';
+    if (want && real.some(s => String(s.id) === String(want))) sel.value = String(want);
+    else if (sel.dataset.prefer === 'last' && real.length) sel.value = String(real[real.length - 1].id);
+  });
+}
+function selectedSessionId(selectId) {
+  const el = document.getElementById(selectId);
+  if (!el || !el.value) return null;
+  const s = manageSessions.find(x => String(x.id) === String(el.value));
+  return s ? s.id : el.value;
+}
+function renderManageSessions(preferredSelects) {
+  const zone = $('#manage-sessions'); if (!zone) return;
+  const real = realSessions();
+  if (!real.length) {
+    zone.innerHTML = '<p class="muted">Poko gen sesyon kreye nan kou sa a. Kontni ki la deja a parèt anba Session 1. Kreye premye sesyon an anwo a.</p>';
+  } else {
+    zone.innerHTML = real.map((s, i) => {
+      const kinds = s.assignments.map(a => a.kind === 'exam' ? 'egzamen' : 'devwa').join(', ');
+      return `<div class="admin-session-row">
+        <span><b>${esc(sessionLabel(s, i))}</b><br>
+          <span class="muted">${s.lessons.length} leson${kinds ? ' • ' + esc(kinds) : ''}</span></span>
+        <span class="session-actions">
+          <button class="btn small" data-session-up="${esc(s.id)}" ${i === 0 ? 'disabled' : ''} aria-label="Monte sesyon an">⬆ Monte</button>
+          <button class="btn small" data-session-down="${esc(s.id)}" ${i === real.length - 1 ? 'disabled' : ''} aria-label="Desann sesyon an">⬇ Desann</button>
+          <button class="btn small" data-session-edit="${esc(s.id)}">Modifye</button>
+          <button class="btn small danger" data-session-delete="${esc(s.id)}">Efase</button>
+        </span></div>`;
+    }).join('');
+    zone.querySelectorAll('[data-session-up]').forEach(b =>
+      b.addEventListener('click', () => moveSession(b.dataset.sessionUp, -1)));
+    zone.querySelectorAll('[data-session-down]').forEach(b =>
+      b.addEventListener('click', () => moveSession(b.dataset.sessionDown, 1)));
+    zone.querySelectorAll('[data-session-edit]').forEach(b =>
+      b.addEventListener('click', () => editSession(b.dataset.sessionEdit)));
+    zone.querySelectorAll('[data-session-delete]').forEach(b =>
+      b.addEventListener('click', () => deleteSession(b.dataset.sessionDelete)));
+  }
+  updateSessionSelects(preferredSelects);
+}
+function renderManageLessonsGrouped() {
+  const zone = $('#manage-lessons'); if (!zone) return;
+  zone.innerHTML = manageSessions.map((s, si) => `
+    <h4 class="session-group-title">${esc(sessionLabel(s, si))}</h4>
+    ${s.lessons.length ? s.lessons.map(l => `
+      <div class="admin-lesson-row">
+        <span>${l.kind === 'document' ? '📄' : l.kind === 'text' ? '📝' : '🎬'} ${esc(l.title || '')}</span>
+        ${l.id != null ? `<button class="btn small danger" data-delete-lesson="${esc(l.id)}">🗑 Efase</button>` : ''}
+      </div>`).join('') : '<p class="muted">Poko gen leson nan sesyon sa a.</p>'}
+    ${s.assignments.map(a => `
+      <div class="admin-lesson-row"><span>${a.kind === 'exam' ? '🏆 Egzamen final' : '📝 Devwa'}${a.title ? ' — ' + esc(a.title) : ''}</span></div>`).join('')}
+  `).join('');
+  zone.querySelectorAll('[data-delete-lesson]').forEach(b =>
+    b.addEventListener('click', () => deleteLesson(b.dataset.deleteLesson)));
+}
+/* Konfimasyon an kreyòl anvan yon efasman (sesyon, videyo, dokiman). */
+function confirmOverlay(title, bodyHtml, confirmLabel, onConfirm) {
+  openOverlay(`<h3>${esc(title)}</h3><p>${bodyHtml}</p>
+    <div class="row"><button class="btn" id="confirm-cancel">Non, kenbe l</button>
+    <button class="btn danger" id="confirm-ok">${esc(confirmLabel)}</button></div>`);
+  $('#confirm-cancel').addEventListener('click', closeOverlay);
+  $('#confirm-ok').addEventListener('click', async () => { closeOverlay(); await onConfirm(); });
+}
+function resetSessionForm() {
+  editingSessionId = null;
+  const title = $('#session-title'); if (title) title.value = '';
+  const save = $('#session-save'); if (save) save.textContent = 'Kreye sesyon an';
+  const cancel = $('#session-cancel'); if (cancel) cancel.classList.add('hidden');
+}
+function editSession(id) {
+  const s = manageSessions.find(x => String(x.id) === String(id)); if (!s) return;
+  editingSessionId = s.id;
+  $('#session-title').value = s.title || '';
+  $('#session-save').textContent = 'Sove sesyon an';
+  $('#session-cancel').classList.remove('hidden');
+  $('#session-title').scrollIntoView({ behavior: 'smooth' });
+}
+async function saveSession() {
+  const title = $('#session-title').value.trim();
+  const editing = editingSessionId;
+  busy(true, editing ? 'N ap sove sesyon an...' : 'N ap kreye sesyon an...');
   try {
-    const base64 = await fileToBase64(file, p => { bar.value = p; });
-    await apiUpload(`/admin/courses/${encodeURIComponent(manageCourseId)}/lessons`,
-      { title, kind: type, base64, mime: file.type || (type === 'video' ? 'video/mp4' : 'application/pdf'), filename: file.name },
-      p => { bar.value = 50 + Math.round(p / 2); });
-    bar.value = 100;
-    toast(type === 'video' ? 'Videyo a ajoute nan kou a 🎬' : 'Dokiman an ajoute nan kou a 📄');
-    titleEl.value = ''; fileEl.value = '';
-    loadManageLessons(manageCourseId);
+    if (editing) {
+      await api('/admin/sessions/' + encodeURIComponent(editing), { method: 'PATCH', body: { title } });
+      toast('Sesyon an modifye ✅');
+    } else {
+      const n = realSessions().length + 1;
+      await api(`/admin/courses/${encodeURIComponent(manageCourseId)}/sessions`,
+        { method: 'POST', body: { title, number: n, sortOrder: n } });
+      toast('Sesyon an kreye ✅');
+    }
+    resetSessionForm();
+    await loadManageCourse(manageCourseId);
+    if (!editing) {
+      // Nouvo sesyon an vin sesyon pa defo pou videyo/dokiman yo.
+      const real = realSessions();
+      if (real.length) updateSessionSelects({
+        'lesson-video-session': real[real.length - 1].id,
+        'lesson-doc-session': real[real.length - 1].id
+      });
+    }
   } catch (e) { toast(creoleError(e)); }
+  finally { busy(false); }
+}
+function deleteSession(id) {
+  const idx = manageSessions.findIndex(x => String(x.id) === String(id));
+  const s = manageSessions[idx]; if (!s) return;
+  confirmOverlay('Efase sesyon an ?',
+    `Ou vle efase <b>${esc(sessionLabel(s, idx))}</b> ? Aksyon sa a pa ka defèt.`,
+    'Wi, efase l', async () => {
+      busy(true, 'N ap efase sesyon an...');
+      try {
+        await api('/admin/sessions/' + encodeURIComponent(id), { method: 'DELETE' });
+        toast('Sesyon an efase.');
+        if (String(editingSessionId) === String(id)) resetSessionForm();
+        await loadManageCourse(manageCourseId);
+      } catch (e) { toast(creoleError(e)); }
+      finally { busy(false); }
+    });
+}
+async function moveSession(id, dir) {
+  const real = realSessions();
+  const idx = real.findIndex(x => String(x.id) === String(id));
+  const target = idx + dir;
+  if (idx < 0 || target < 0 || target >= real.length) return;
+  [real[idx], real[target]] = [real[target], real[idx]];
+  real.forEach((s, i) => { s.number = i + 1; s.sortOrder = i + 1; });
+  manageSessions = real;
+  renderManageSessions();
+  renderManageLessonsGrouped();
+  const ids = real.map(s => s.id);
+  try {
+    try {
+      await api(`/admin/courses/${encodeURIComponent(manageCourseId)}/sessions/reorder`,
+        { method: 'POST', body: { ids } });
+    } catch (e) {
+      if (!/404|not.?found|pa jwenn/i.test(String((e && e.message) || e))) throw e;
+      await api('/admin/sessions/reorder', { method: 'POST', body: { ids } });
+    }
+    toast('Lòd sesyon yo chanje ✅');
+    await loadManageCourse(manageCourseId);
+  } catch (e) {
+    toast(creoleError(e));
+    await loadManageCourse(manageCourseId);
+  }
+}
+function deleteLesson(id) {
+  let lesson = null, session = null, sessionIdx = 0;
+  manageSessions.forEach((s, si) => s.lessons.forEach(l => {
+    if (String(l.id) === String(id)) { lesson = l; session = s; sessionIdx = si; }
+  }));
+  const label = lesson && lesson.kind === 'document' ? 'dokiman'
+    : lesson && lesson.kind === 'text' ? 'leson' : 'videyo';
+  confirmOverlay(`Efase ${label} a ?`,
+    `Ou vle efase ${label} <b>${esc(lesson ? lesson.title || '' : '')}</b>${session ? ' nan <b>' + esc(sessionLabel(session, sessionIdx)) + '</b>' : ''} ? Aksyon sa a pa ka defèt.`,
+    'Wi, efase l', async () => {
+      busy(true, `N ap efase ${label} a...`);
+      try {
+        await api('/admin/lessons/' + encodeURIComponent(id), { method: 'DELETE' });
+        toast(label === 'videyo' ? 'Videyo a efase.' : label === 'dokiman' ? 'Dokiman an efase.' : 'Leson an efase.');
+        await loadManageCourse(manageCourseId);
+      } catch (e) { toast(creoleError(e)); }
+      finally { busy(false); }
+    });
+}
+/* Ajoute leson : videyo yo ka plizyè, yo monte youn apre lòt (sequential)
+   ak pwogrè chak fichye + pwogrè total la. sessionId = sesyon admin nan chwazi a. */
+async function addLesson(type) {
+  const isVideo = type === 'video';
+  const titleEl = $(isVideo ? '#lesson-video-title' : '#lesson-doc-title');
+  const fileEl = $(isVideo ? '#lesson-video-file' : '#lesson-doc-file');
+  const bar = $(isVideo ? '#lesson-video-progress' : '#lesson-doc-progress');
+  const statusEl = $(isVideo ? '#lesson-video-status' : '#lesson-doc-status');
+  const btn = $(isVideo ? '#lesson-video-add' : '#lesson-doc-add');
+  const sessionId = selectedSessionId(isVideo ? 'lesson-video-session' : 'lesson-doc-session');
+  const files = [...fileEl.files];
+  if (!files.length) return toast(isVideo ? 'Chwazi omwen yon videyo nan galri ou anvan.' : 'Chwazi yon dokiman anvan.');
+  btn.disabled = true;
+  bar.classList.remove('hidden'); bar.value = 0;
+  let okCount = 0;
+  const failures = [];
+  for (let i = 0; i < files.length; i++) {
+    const file = files[i];
+    const typed = titleEl.value.trim();
+    const base = file.name.replace(/\.[^.]+$/, '');
+    const title = files.length > 1 ? (typed ? typed + ' ' + (i + 1) : base) : (typed || base);
+    const setProgress = p => {
+      bar.value = Math.round(((i + p / 100) / files.length) * 100);
+      if (statusEl) statusEl.textContent = files.length > 1
+        ? `Videyo ${i + 1} sou ${files.length} : ${file.name} — ${p}%`
+        : `${file.name} — ${p}%`;
+    };
+    try {
+      setProgress(0);
+      const base64 = await fileToBase64(file, setProgress);
+      await apiUpload(`/admin/courses/${encodeURIComponent(manageCourseId)}/lessons`,
+        { title, kind: type, sessionId: sessionId != null ? sessionId : undefined,
+          base64, mime: file.type || (isVideo ? 'video/mp4' : 'application/pdf'), filename: file.name },
+        p => setProgress(50 + Math.round(p / 2)));
+      setProgress(100);
+      okCount++;
+    } catch (e) { failures.push(file.name); }
+  }
+  btn.disabled = false;
+  if (okCount) {
+    toast(isVideo
+      ? (files.length > 1 ? okCount + ' videyo ajoute nan kou a 🎬' : 'Videyo a ajoute nan kou a 🎬')
+      : 'Dokiman an ajoute nan kou a 📄');
+    titleEl.value = ''; fileEl.value = '';
+    if (statusEl) statusEl.textContent = '';
+    loadManageCourse(manageCourseId);
+  }
+  if (failures.length)
+    toast('Gen ' + failures.length + ' fichye ki pa monte : ' + failures.join(', ') + '. Reeseye yo.');
 }
 async function loadManageStudents(id) {
   const zone = $('#manage-students'); if (!zone) return;
@@ -791,6 +1112,7 @@ async function loadManageStudents(id) {
 function renderQuestionBuilder(kind, heading) {
   const zone = $('#builder-' + kind); if (!zone) return;
   zone.innerHTML = `<h3>${heading}</h3>
+    <label>Sesyon an<select id="${kind}-session" class="session-select" ${kind === 'exam' ? 'data-prefer="last"' : ''}></select></label>
     <label>Tit<input id="${kind}-title" placeholder="${kind === 'devoir' ? 'Egzanp : Devwa chapit 1' : 'Egzanp : Egzamen final'}"></label>
     <div id="${kind}-questions"></div>
     <button class="btn" id="${kind}-add-q">➕ Ajoute yon kesyon</button>
@@ -854,9 +1176,11 @@ async function saveAssessment(kind) {
   try {
     await api(`/admin/courses/${encodeURIComponent(manageCourseId)}/assessments`, {
       method: 'POST',
-      body: { kind, title: $('#' + kind + '-title').value.trim() || (kind === 'exam' ? 'Egzamen final' : 'Devwa'), passPercent: 50, questions }
+      body: { kind, sessionId: selectedSessionId(kind + '-session') ?? undefined,
+        title: $('#' + kind + '-title').value.trim() || (kind === 'exam' ? 'Egzamen final' : 'Devwa'), passPercent: 50, questions }
     });
     toast(kind === 'devoir' ? 'Devwa a sove 📝' : 'Egzamen final la sove 🏆');
+    loadManageCourse(manageCourseId);
   } catch (e) { showError($('#' + kind + '-builder-error'), creoleError(e)); }
   finally { busy(false); }
 }

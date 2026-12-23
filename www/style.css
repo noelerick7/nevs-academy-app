@@ -126,3 +126,17 @@ progress{width:100%;height:16px;accent-color:var(--gold)}
 .spinner{width:52px;height:52px;border-radius:50%;border:6px solid rgba(255,255,255,.25);
   border-top-color:var(--gold-l);animation:spin .8s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
+
+/* Sesyon (elèv + admin) */
+.session-card{padding-top:10px}
+.session-title{color:var(--navy);border-left:5px solid var(--gold);padding-left:10px;margin:8px 0 12px}
+.session-group-title{color:var(--navy);margin:16px 0 4px}
+.assessment-block{border-top:1px solid var(--border);margin-top:16px;padding-top:8px}
+.assessment-block h4{margin:10px 0 6px;color:var(--navy);font-size:1.05rem}
+.cert-note{background:#fff8e6;border:1px dashed var(--gold);border-radius:12px;padding:12px;font-weight:600}
+.admin-session-row,.admin-lesson-row{display:flex;justify-content:space-between;align-items:center;
+  gap:10px;padding:11px 0;border-bottom:1px solid var(--border);flex-wrap:wrap}
+.session-actions{display:flex;gap:6px;flex-wrap:wrap}
+.session-actions .btn{flex:none}
+.admin-lesson-row .btn{flex:none}
+.upload-status{font-weight:700;color:var(--navy2);min-height:1.2em}
