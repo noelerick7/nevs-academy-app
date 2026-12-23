@@ -1,8 +1,8 @@
 'use strict';
-/* NEVS DIGITAL ACADEMY v1.0.5 — lekòl anliy (Capacitor Android + web).
+/* NEVS DIGITAL ACADEMY v1.0.6 — lekòl anliy (Capacitor Android + web).
    Enskripsyon/koneksyon ak kòd email, kou videyo/dokiman, peman NatCash
    ak prèv foto, devwa, egzamen final, sètifika, panèl admin. UI an kreyòl. */
-const APP_VERSION = '1.0.5';
+const APP_VERSION = '1.0.6';
 const DEFAULT_SERVER_URL = 'https://nevs-academy-server.onrender.com';
 const LS = { token: 'nevsacademy_token', user: 'nevsacademy_user', server: 'nevsacademy_server', pending: 'nevsacademy_pending_auth' };
 
@@ -42,6 +42,96 @@ const isAdmin = () => !!(me && normalizeSessionUser(me.user).isAdmin);
 // 33257736 (admin) always lands directly on Admin; students land on Akèy.
 function landingPageForUser(user) { return normalizeSessionUser(user || {}).isAdmin ? 'admin' : 'home'; }
 /* [admin-identity-end] */
+/* [ota-start] */
+/* OTA 1.0.6 : mise à jour anndan app la (san reenstale APK a).
+   Sèvè a sèvi manifest + app.js/style.css ak SHA-256. App la tcheke lè l
+   louvri epi lè admin nan antre, telechaje, verifye hash, sere bundle la
+   nan IndexedDB, epi relanse. Sesyon an (token/user) rete nan localStorage,
+   li pa janm efase. Chanjman natif Android sèlman mande nouvo APK. */
+const NATIVE_VERSION = window.__NEVS_ACADEMY_NATIVE_VERSION__ || APP_VERSION;
+const OTA_MAX_APP_JS = 2000000, OTA_MAX_STYLE = 600000;
+function validVersion(v) { return typeof v === 'string' && /^\d+\.\d+\.\d+$/.test(v); }
+function compareVersions(a, b) {
+  const pa = String(a || '0').split('.'), pb = String(b || '0').split('.');
+  for (let i = 0; i < 3; i++) { const d = (parseInt(pa[i], 10) || 0) - (parseInt(pb[i], 10) || 0); if (d) return d < 0 ? -1 : 1; }
+  return 0;
+}
+function otaDecision(manifest, running, native, bad, pending) {
+  if (!manifest || !validVersion(manifest.version) || !manifest.files) return 'invalid';
+  if (manifest.minNativeVersion && !validVersion(manifest.minNativeVersion)) return 'invalid';
+  if (compareVersions(manifest.version, running) <= 0) return 'current';
+  if ((bad || []).includes(manifest.version)) return 'bad';
+  if (manifest.minNativeVersion && compareVersions(manifest.minNativeVersion, native) > 0) return 'apk';
+  if (pending === manifest.version) return 'pending';
+  const a = manifest.files['app.js'], c = manifest.files['style.css'];
+  if (!a || !c || !a.url || !c.url || !/^[a-f0-9]{64}$/i.test(a.sha256 || '') || !/^[a-f0-9]{64}$/i.test(c.sha256 || '')) return 'invalid';
+  if ((a.size && a.size > OTA_MAX_APP_JS) || (c.size && c.size > OTA_MAX_STYLE)) return 'invalid';
+  return 'download';
+}
+/* [ota-end] */
+let otaBusy = false, otaLastCheck = 0, otaApkInfo = null;
+const otaLsJson = (k, d) => { try { const v = localStorage.getItem('nevsacademy_' + k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } };
+function otaDb() {
+  return new Promise((resolve, reject) => {
+    if (!window.indexedDB) return reject(new Error('no idb'));
+    const req = indexedDB.open('nevs_academy_ota', 1);
+    req.onupgradeneeded = () => req.result.createObjectStore('bundles');
+    req.onsuccess = () => resolve(req.result); req.onerror = () => reject(req.error);
+  });
+}
+async function otaIdbPut(key, value) {
+  const db = await otaDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction('bundles', 'readwrite');
+    tx.objectStore('bundles').put(value, key);
+    tx.oncomplete = () => { db.close(); resolve(); }; tx.onerror = () => { db.close(); reject(tx.error); };
+  });
+}
+async function otaSha256(text) {
+  if (!window.crypto || !crypto.subtle) throw new Error('crypto unavailable');
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  return [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
+}
+async function otaCheck(manual) {
+  if (otaBusy) return 'busy';
+  if (!manual && Date.now() - otaLastCheck < 5 * 60 * 1000) return 'throttled';
+  otaLastCheck = Date.now(); otaBusy = true;
+  try {
+    const res = await fetch(serverUrl() + '/ota/manifest.json?t=' + Date.now(), { cache: 'no-store' });
+    if (!res.ok) return 'error';
+    const manifest = await res.json();
+    const pending = otaLsJson('ota_pending_version', null);
+    const bad = otaLsJson('ota_bad_versions', []);
+    const decision = otaDecision(manifest, APP_VERSION, NATIVE_VERSION, Array.isArray(bad) ? bad : [], pending);
+    if (decision === 'apk') {
+      otaApkInfo = manifest;
+      if (manual || isAdmin()) toast('Nouvo vèsyon ' + manifest.version + ' mande yon nouvo APK (chanjman natif).');
+      return decision;
+    }
+    if (decision === 'pending') { location.reload(); return decision; }
+    if (decision !== 'download') return decision;
+    const texts = {};
+    for (const name of ['app.js', 'style.css']) {
+      const f = manifest.files[name];
+      const url = /^https?:\/\//.test(f.url) ? f.url : serverUrl() + (f.url.startsWith('/') ? f.url : '/' + f.url);
+      const r = await fetch(url, { cache: 'no-store' });
+      if (!r.ok) return 'error';
+      const text = await r.text();
+      const max = name === 'app.js' ? OTA_MAX_APP_JS : OTA_MAX_STYLE;
+      if (!text || text.length > max) return 'invalid';
+      if (await otaSha256(text) !== String(f.sha256).toLowerCase()) return 'hash-mismatch';
+      texts[name] = text;
+    }
+    await otaIdbPut('bundle:' + manifest.version, { version: manifest.version, appJs: texts['app.js'], styleCss: texts['style.css'], downloadedAt: Date.now() });
+    localStorage.setItem('nevsacademy_ota_pending_version', JSON.stringify(manifest.version));
+    toast('🔄 Mise à jour ' + manifest.version + ' telechaje. App la ap relanse, sesyon ou rete.');
+    setTimeout(() => location.reload(), 700);
+    return 'downloaded';
+  } catch (e) { return 'error'; }
+  finally { otaBusy = false; }
+}
+try { localStorage.setItem('nevsacademy_ota_boot_ok', APP_VERSION); } catch (e) {}
+
 const myName = () => { const u = (me && me.user) || {}; return [u.nom, u.prenom].filter(Boolean).join(' ') || u.name || ''; };
 
 /* [sessions-start] */
@@ -1256,16 +1346,13 @@ function renderProfile() {
 }
 async function checkUpdate() {
   const msg = $('#settings-update-msg');
-  msg.textContent = 'N ap tcheke...';
-  try {
-    const res = await fetch(serverUrl() + '/app-info');
-    const data = await res.json();
-    const latest = data.version || data.latestVersion || '';
-    if (latest && latest !== APP_VERSION)
-      msg.innerHTML = 'Gen yon nouvo vèsyon : <b>' + esc(latest) + '</b>.' +
-        (data.apkUrl || data.downloadUrl ? ' <a href="' + esc(data.apkUrl || data.downloadUrl) + '">Telechaje l</a>' : '');
-    else msg.textContent = 'Ou gen dènye vèsyon an (' + APP_VERSION + ') ✅';
-  } catch (e) { msg.textContent = 'Nou pa ka tcheke aktyalizasyon an kounye a (sèvè a pa reponn).'; }
+  msg.textContent = 'N ap tcheke mise à jour anndan app la...';
+  const r = await otaCheck(true);
+  if (r === 'downloaded' || r === 'pending') msg.textContent = 'Mise à jour telechaje ✅ App la ap relanse, ou pa bezwen reenstale.';
+  else if (r === 'apk') msg.innerHTML = 'Vèsyon ' + esc(otaApkInfo.version) + ' mande yon nouvo APK (chanjman natif sèlman).' +
+    (otaApkInfo.apkUrl ? ' <a href="' + esc(otaApkInfo.apkUrl) + '">Telechaje APK a</a>' : '');
+  else if (r === 'current') msg.textContent = 'Ou gen dènye vèsyon an (' + APP_VERSION + ') ✅';
+  else msg.textContent = 'Nou pa ka tcheke mise à jour la kounye a (sèvè a pa reponn).';
 }
 async function logout() {
   busy(true, 'N ap dekonekte...');
@@ -1325,7 +1412,7 @@ async function enterApp() {
   pageHistory = [];
   showPage(landingPageForUser(me && me.user), false);
   try { await loadCourses(); } catch (e) { /* mesaj deja montre */ }
-  if (isAdmin()) { closeManage(); loadAdminPayments().catch(() => {}); }
+  if (isAdmin()) { closeManage(); loadAdminPayments().catch(() => {}); otaCheck(true); }
 }
 
 function bindUI() {
@@ -1381,6 +1468,7 @@ function bindUI() {
 document.addEventListener('DOMContentLoaded', () => {
   bindUI();
   setupBackButton();
+  setTimeout(() => otaCheck(false), 1200); // tcheke mise à jour lè app la louvri
   if (token) enterApp();       // sesyon ki rete : admin -> Admin, elèv -> Akèy
   else showAuth(pendingAuth ? pendingAuth.mode : 'register');
 });

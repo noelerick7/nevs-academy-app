@@ -40,7 +40,7 @@
       <button id="auth-resend" class="btn ghost">Voye kòd la ankò</button>
       <button id="auth-back" class="btn ghost">Retounen</button>
     </div>
-    <p class="version">NEVS DIGITAL ACADEMY v1.0.5</p>
+    <p class="version">NEVS DIGITAL ACADEMY v1.0.6</p>
   </div>
 </section>
 
@@ -146,6 +146,40 @@
 <div id="toast" class="toast hidden"></div>
 <div id="busy" class="busy hidden"><div class="spinner"></div><p id="busy-msg">Tanpri tann...</p></div>
 
-<script src="app.js"></script>
+<script>
+/* NEVS ACADEMY OTA loader 1.0.6 — shell estab. Bundle OTA verifye a
+   (app.js+style.css nan IndexedDB) aplike isit la; sinon APK a demare.
+   Si bundle la pa demare, make l bad epi retounen sou APK a. */
+(function () {
+  var BUNDLED_VERSION = '1.0.6';
+  window.__NEVS_ACADEMY_NATIVE_VERSION__ = BUNDLED_VERSION;
+  function cmp(a,b){var x=String(a||'0').split('.'),y=String(b||'0').split('.');for(var i=0;i<3;i++){var d=(parseInt(x[i],10)||0)-(parseInt(y[i],10)||0);if(d)return d<0?-1:1;}return 0;}
+  function raw(k){try{return localStorage.getItem('nevsacademy_'+k);}catch(e){return null;}}
+  function json(k,d){try{var v=raw(k);return v===null?d:JSON.parse(v);}catch(e){return d;}}
+  function set(k,v){try{localStorage.setItem('nevsacademy_'+k,v);}catch(e){}}
+  function del(k){try{localStorage.removeItem('nevsacademy_'+k);}catch(e){}}
+  function bundled(){var s=document.createElement('script');s.src='app.js';document.body.appendChild(s);}
+  function valid(v){return typeof v==='string'&&/^\d+\.\d+\.\d+$/.test(v);}
+  function idb(mode,key){return new Promise(function(res,rej){if(!window.indexedDB)return rej(new Error('no idb'));var q=indexedDB.open('nevs_academy_ota',1);q.onupgradeneeded=function(){q.result.createObjectStore('bundles');};q.onsuccess=function(){var db=q.result;var tx=db.transaction('bundles',mode==='get'?'readonly':'readwrite');var r=mode==='get'?tx.objectStore('bundles').get(key):tx.objectStore('bundles').delete(key);r.onsuccess=function(){db.close();res(r.result||null);};r.onerror=function(){db.close();rej(r.error);};};q.onerror=function(){rej(q.error);};setTimeout(function(){rej(new Error('timeout'));},2000);});}
+  function markBad(v){var b=json('ota_bad_versions',[]);if(!Array.isArray(b))b=[];if(b.indexOf(v)===-1)b.push(v);set('ota_bad_versions',JSON.stringify(b));if(json('ota_pending_version',null)===v)del('ota_pending_version');if(json('ota_active_version',null)===v)del('ota_active_version');del('ota_boot_attempt');idb('delete','bundle:'+v).catch(function(){});}
+  var attempt=raw('ota_boot_attempt'),bootOk=raw('ota_boot_ok');
+  if(attempt&&valid(attempt)&&attempt!==bootOk&&cmp(attempt,BUNDLED_VERSION)>0)markBad(attempt);
+  var pending=json('ota_pending_version',null),active=json('ota_active_version',null),bad=json('ota_bad_versions',[]);
+  if(!Array.isArray(bad))bad=[];
+  var candidate=null;
+  if(pending&&valid(pending)&&cmp(pending,BUNDLED_VERSION)>0&&bad.indexOf(pending)===-1)candidate=pending;
+  else if(active&&valid(active)&&cmp(active,BUNDLED_VERSION)>0&&bad.indexOf(active)===-1)candidate=active;
+  if(!candidate){bundled();return;}
+  idb('get','bundle:'+candidate).then(function(rec){
+    if(!rec||rec.version!==candidate||!rec.appJs||rec.appJs.length>2000000||(rec.styleCss||'').length>600000){markBad(candidate);bundled();return;}
+    set('ota_boot_attempt',candidate);set('ota_boot_ok','');
+    if(rec.styleCss){var st=document.createElement('style');st.id='ota-style';st.textContent=rec.styleCss;document.head.appendChild(st);}
+    try{(0,eval)(rec.appJs+'\n//# sourceURL=nevs-academy-ota-'+candidate+'.js');}
+    catch(e){markBad(candidate);bundled();return;}
+    if(raw('ota_boot_ok')===candidate){set('ota_active_version',JSON.stringify(candidate));if(pending===candidate)del('ota_pending_version');del('ota_boot_attempt');}
+    else{markBad(candidate);bundled();}
+  }).catch(function(){bundled();});
+})();
+</script>
 </body>
 </html>
