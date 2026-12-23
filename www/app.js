@@ -1,8 +1,8 @@
 'use strict';
-/* NEVS DIGITAL ACADEMY v1.0.6 — lekòl anliy (Capacitor Android + web).
+/* NEVS DIGITAL ACADEMY v1.0.7 — lekòl anliy (Capacitor Android + web).
    Enskripsyon/koneksyon ak kòd email, kou videyo/dokiman, peman NatCash
    ak prèv foto, devwa, egzamen final, sètifika, panèl admin. UI an kreyòl. */
-const APP_VERSION = '1.0.6';
+const APP_VERSION = '1.0.7';
 const DEFAULT_SERVER_URL = 'https://nevs-academy-server.onrender.com';
 const LS = { token: 'nevsacademy_token', user: 'nevsacademy_user', server: 'nevsacademy_server', pending: 'nevsacademy_pending_auth' };
 
@@ -43,7 +43,7 @@ const isAdmin = () => !!(me && normalizeSessionUser(me.user).isAdmin);
 function landingPageForUser(user) { return normalizeSessionUser(user || {}).isAdmin ? 'admin' : 'home'; }
 /* [admin-identity-end] */
 /* [ota-start] */
-/* OTA 1.0.6 : mise à jour anndan app la (san reenstale APK a).
+/* OTA (depi 1.0.6, bundle 1.0.7) : mise à jour anndan app la (san reenstale APK a).
    Sèvè a sèvi manifest + app.js/style.css ak SHA-256. App la tcheke lè l
    louvri epi lè admin nan antre, telechaje, verifye hash, sere bundle la
    nan IndexedDB, epi relanse. Sesyon an (token/user) rete nan localStorage,
@@ -233,9 +233,12 @@ async function api(path, opts = {}) {
   const headers = { 'Content-Type': 'application/json' };
   if (token) headers.Authorization = 'Bearer ' + token;
   let res;
+  const ctrl = window.AbortController ? new AbortController() : null;
+  const timer = ctrl ? setTimeout(() => ctrl.abort(), 45000) : null;
   try {
-    res = await fetch(serverUrl() + path, { method: opts.method || 'GET', headers, body: opts.body ? JSON.stringify(opts.body) : undefined });
+    res = await fetch(serverUrl() + path, { method: opts.method || 'GET', headers, body: opts.body ? JSON.stringify(opts.body) : undefined, signal: ctrl ? ctrl.signal : undefined });
   } catch (e) { throw new Error('network'); }
+  finally { if (timer) clearTimeout(timer); }
   let data = {};
   try { data = await res.json(); } catch (e) { /* repons vid */ }
   if (res.status === 401 && token && !path.startsWith('/auth/login') && !path.startsWith('/auth/register') && !path.startsWith('/auth/verify')) {
@@ -382,12 +385,19 @@ function readAuthForm() {
     email: $('#auth-email').value.trim().toLowerCase()
   };
 }
+let authBusy = false;
+function toggleAuthMode() {
+  authMode = authMode === 'register' ? 'login' : 'register';
+  pendingAuth = null; try { localStorage.removeItem(LS.pending); } catch (e) {}
+  showAuthForm();
+}
 async function submitAuth() {
+  if (authBusy) return;
   const f = readAuthForm();
   if (authMode === 'register' && (!f.nom || !f.prenom)) return showError($('#auth-error'), 'Ekri Non ou ak Prenon ou.');
   if (!f.phone || f.phone === '+509' || f.phone.length < 8) return showError($('#auth-error'), 'Ekri nimewo telefòn ou (egzanp : +509 3325 7736).');
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(f.email)) return showError($('#auth-error'), 'Ekri yon email ki valab.');
-  busy(true, 'N ap voye kòd la sou email ou...');
+  authBusy = true; busy(true, 'N ap voye kòd la sou email ou...');
   try {
     if (authMode === 'register') await api('/auth/register', { method: 'POST', body: f });
     else await api('/auth/login', { method: 'POST', body: { identifier: f.email } });
@@ -396,7 +406,7 @@ async function submitAuth() {
     showCodeStep();
     toast('Kòd la voye sou email ou 📧');
   } catch (e) { showError($('#auth-error'), creoleError(e)); }
-  finally { busy(false); }
+  finally { authBusy = false; busy(false); }
 }
 async function verifyCode() {
   const code = $('#auth-code-input').value.trim();
@@ -1415,28 +1425,54 @@ async function enterApp() {
   if (isAdmin()) { closeManage(); loadAdminPayments().catch(() => {}); otaCheck(true); }
 }
 
+/* Branche bouton yo yon fason solid (1.0.7).
+   Kòz bug la : loader OTA a chaje app.js an reta (script dinamik / eval
+   apre IndexedDB), kidonk DOMContentLoaded te ka deja pase anvan app.js
+   kouri — bouton Enskri / « Mwen gen kont deja » yo pa t janm branche.
+   Kounye a : boot() kouri touswit si DOM la pare, sinon sou
+   DOMContentLoaded, ak yon delegasyon klik sou document kòm sekou. */
+let uiBound = false, appBooted = false;
+function on(el, ev, fn) {
+  if (!el || el.dataset['bound_' + ev]) return;
+  el.dataset['bound_' + ev] = '1';
+  el.addEventListener(ev, fn);
+}
+function handleAuthClick(id) {
+  if (id === 'auth-toggle') toggleAuthMode();
+  else if (id === 'auth-submit') submitAuth();
+  else if (id === 'auth-verify') verifyCode();
+  else if (id === 'auth-resend') resendCode();
+  else if (id === 'auth-back') {
+    pendingAuth = null; try { localStorage.removeItem(LS.pending); } catch (e) {}
+    showAuthForm();
+  } else return false;
+  return true;
+}
 function bindUI() {
-  $('#auth-toggle').addEventListener('click', () => { authMode = authMode === 'register' ? 'login' : 'register'; showAuthForm(); });
-  $('#auth-submit').addEventListener('click', submitAuth);
-  $('#auth-verify').addEventListener('click', verifyCode);
-  $('#auth-resend').addEventListener('click', resendCode);
-  $('#auth-back').addEventListener('click', () => {
-    pendingAuth = null; localStorage.removeItem(LS.pending); showAuthForm();
-  });
-  $('#auth-code-input').addEventListener('keydown', e => { if (e.key === 'Enter') verifyCode(); });
-  $$('#bottom-nav button').forEach(b => b.addEventListener('click', () => {
+  if (uiBound) return;
+  uiBound = true;
+  // Sekou : delegasyon sou document (capture) pou bouton auth yo, menm si
+  // branche dirèk la ta rate. preventDefault evite doub aksyon.
+  document.addEventListener('click', e => {
+    const t = e.target && e.target.closest ? e.target.closest('#auth-toggle,#auth-submit,#auth-verify,#auth-resend,#auth-back') : null;
+    if (!t) return;
+    e.preventDefault(); e.stopPropagation();
+    handleAuthClick(t.id);
+  }, true);
+  on($('#auth-code-input'), 'keydown', e => { if (e.key === 'Enter') verifyCode(); });
+  $$('#bottom-nav button').forEach(b => on(b, 'click', () => {
     const page = b.dataset.nav;
     if (page === 'admin') { closeManage(); loadAdminPayments(); }
     showPage(page);
   }));
-  $('#course-back').addEventListener('click', goBackPage);
-  $('#btn-refresh').addEventListener('click', async () => {
+  on($('#course-back'), 'click', goBackPage);
+  on($('#btn-refresh'), 'click', async () => {
     busy(true, 'N ap aktyalize...');
     try { await loadCourses(); if (currentPage === 'course' && currentCourse) await openCourse(currentCourse.id); toast('Aktyalize ✅'); }
     catch (e) { toast(creoleError(e)); }
     finally { busy(false); }
   });
-  $$('.admin-tabs button').forEach(b => b.addEventListener('click', () => {
+  $$('.admin-tabs button').forEach(b => on(b, 'click', () => {
     $$('.admin-tabs button').forEach(x => x.classList.toggle('active', x === b));
     const tab = b.dataset.adminTab;
     $('#admin-manage').classList.add('hidden');
@@ -1444,31 +1480,44 @@ function bindUI() {
     $('#admin-tab-payments').classList.toggle('hidden', tab !== 'payments');
     if (tab === 'payments') loadAdminPayments();
   }));
-  $('#admin-course-save').addEventListener('click', saveCourse);
-  $('#admin-course-cancel').addEventListener('click', resetCourseForm);
-  $('#settings-save-server').addEventListener('click', () => {
+  on($('#admin-course-save'), 'click', saveCourse);
+  on($('#admin-course-cancel'), 'click', resetCourseForm);
+  on($('#settings-save-server'), 'click', () => {
     const v = $('#settings-server').value.trim().replace(/\/+$/, '');
     if (!/^https?:\/\//.test(v)) return toast('Ekri yon adrès sèvè ki valab (https://...).');
     localStorage.setItem(LS.server, v); toast('Sèvè a sove ✅');
   });
-  $('#settings-reset-server').addEventListener('click', () => {
+  on($('#settings-reset-server'), 'click', () => {
     localStorage.removeItem(LS.server); $('#settings-server').value = DEFAULT_SERVER_URL;
     toast('Sèvè pa defo a remèt ✅');
   });
-  $('#settings-update').addEventListener('click', checkUpdate);
-  $('#btn-logout').addEventListener('click', logout);
-  $('#btn-delete-account').addEventListener('click', deleteAccount);
-  $('#overlay-close').addEventListener('click', closeOverlay);
-  $('#overlay').addEventListener('click', e => { if (e.target.id === 'overlay') closeOverlay(); });
+  on($('#settings-update'), 'click', checkUpdate);
+  on($('#btn-logout'), 'click', logout);
+  on($('#btn-delete-account'), 'click', deleteAccount);
+  on($('#overlay-close'), 'click', closeOverlay);
+  on($('#overlay'), 'click', e => { if (e.target.id === 'overlay') closeOverlay(); });
   document.addEventListener('contextmenu', e => {
     if (e.target.closest && e.target.closest('video')) e.preventDefault();
   });
 }
 
-document.addEventListener('DOMContentLoaded', () => {
-  bindUI();
-  setupBackButton();
+function bootApp() {
+  if (appBooted) return;
+  if (!document.getElementById('auth-submit')) return; // DOM poko pare
+  appBooted = true;
+  try { bindUI(); } catch (e) { uiBound = false; try { bindUI(); } catch (e2) {} }
+  try { setupBackButton(); } catch (e) {}
+  // Overlay/busy pa dwe janm bloke ekran auth la lè app la louvri.
+  try { closeOverlay(); busy(false); } catch (e) {}
   setTimeout(() => otaCheck(false), 1200); // tcheke mise à jour lè app la louvri
   if (token) enterApp();       // sesyon ki rete : admin -> Admin, elèv -> Akèy
   else showAuth(pendingAuth ? pendingAuth.mode : 'register');
-});
+}
+/* [boot-start] */
+if (document.readyState === 'loading' && !document.getElementById('auth-submit')) {
+  document.addEventListener('DOMContentLoaded', bootApp);
+} else {
+  bootApp(); // DOM deja pare (ka OTA / script an reta) : pa tann DOMContentLoaded
+}
+window.addEventListener('load', bootApp);
+/* [boot-end] */
