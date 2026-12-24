@@ -43,6 +43,8 @@ html.has-session #screen-auth{display:none}
 .auth-box label{text-align:left}
 .code-input{text-align:center;font-size:1.9rem;letter-spacing:.45em;font-weight:800;padding:14px 6px}
 .version{color:var(--muted);font-size:.82rem;margin-top:18px}
+.auth-update{width:100%;min-height:48px;margin-top:16px;pointer-events:auto}
+.auth-update-msg{color:var(--navy2);font-weight:700;margin:10px 0 0}
 
 /* App shell */
 #topbar{position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:12px;
