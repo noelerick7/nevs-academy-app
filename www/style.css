@@ -148,3 +148,15 @@ progress{width:100%;height:16px;accent-color:var(--gold)}
 /* 1.0.7 : bouton auth yo toujou klike; overlay kache pa bloke anyen */
 #auth-submit,#auth-toggle,#auth-verify,#auth-resend,#auth-back{position:relative;z-index:2;pointer-events:auto;min-height:48px}
 .overlay.hidden,.busy.hidden,.toast.hidden{display:none!important;pointer-events:none!important}
+
+/* 1.0.13: Admin tab always visible in bottom nav; server verifies access on tap. */
+#bottom-nav #nav-admin{display:flex !important;visibility:visible !important;opacity:1 !important}
+
+/* 1.0.14: Admin opens immediately; status/retry stay tappable while the
+   server verifies. Locked controls cannot be used before verification. */
+#bottom-nav{z-index:40}
+#bottom-nav #nav-admin{position:relative;z-index:41;pointer-events:auto !important;min-height:56px}
+.admin-open-status{border-color:var(--gold);background:#fff8e6;color:var(--navy);font-weight:700}
+.admin-open-retry{width:100%;min-height:52px;margin:0 0 14px;pointer-events:auto}
+#page-admin.admin-locked .admin-tabs,#page-admin.admin-locked #admin-tab-courses,
+#page-admin.admin-locked #admin-tab-payments,#page-admin.admin-locked #admin-manage{opacity:.45;pointer-events:none}

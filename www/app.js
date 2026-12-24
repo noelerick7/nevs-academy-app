@@ -1,16 +1,18 @@
 'use strict';
-/* NEVS DIGITAL ACADEMY v1.0.12 — lekòl anliy (Capacitor Android + web).
+/* NEVS DIGITAL ACADEMY v1.0.15 — lekòl anliy (Capacitor Android + web).
    Enskripsyon/koneksyon ak kòd email, kou videyo/dokiman, peman NatCash
    ak prèv foto, devwa, egzamen final, sètifika, panèl admin. UI an kreyòl. */
-const APP_VERSION = '1.0.12';
+const APP_VERSION = '1.0.15';
 const DEFAULT_SERVER_URL = 'https://nevs-academy-server.onrender.com';
-const LS = { token: 'nevsacademy_token', user: 'nevsacademy_user', server: 'nevsacademy_server', pending: 'nevsacademy_pending_auth' };
+const LS = { token: 'nevsacademy_token', user: 'nevsacademy_user', server: 'nevsacademy_server', pending: 'nevsacademy_pending_auth', tokenBackup: 'nevsacademy_token_backup', userBackup: 'nevsacademy_user_backup', sessionSavedAt: 'nevsacademy_session_saved_at', sessionRefreshAt: 'nevsacademy_session_refresh_at' };
 
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
-let token = localStorage.getItem(LS.token) || '';
+let token = localStorage.getItem(LS.token) || localStorage.getItem(LS.tokenBackup) || '';
+if (token && !localStorage.getItem(LS.token)) { try { localStorage.setItem(LS.token, token); } catch (e) {} }
+if (!localStorage.getItem(LS.user) && localStorage.getItem(LS.userBackup)) { try { localStorage.setItem(LS.user, localStorage.getItem(LS.userBackup)); } catch (e) {} }
 let me = null;            // {user, isAdmin}
 let courses = [];
 let currentCourse = null; // detay kou ki louvri a
@@ -42,8 +44,89 @@ const isAdmin = () => !!(me && normalizeSessionUser(me.user).isAdmin);
 // 33257736 (admin) always lands directly on Admin; students land on Akèy.
 function landingPageForUser(user) { return normalizeSessionUser(user || {}).isAdmin ? 'admin' : 'home'; }
 /* [admin-identity-end] */
+/* 1.0.13: Admin tab is ALWAYS visible in the bottom nav (screenshot fix:
+   logged-in owner saw only Akèy/Kou mwen/Profil-Paramèt and a blank profile).
+   Tapping it verifies /me + /me/activate-admin; server decides admin access. */
+function ensureAdminNav() {
+  let nav = $('#nav-admin');
+  if (!nav) {
+    const bar = $('#bottom-nav');
+    if (!bar || !document.createElement) return null;
+    nav = document.createElement('button');
+    nav.type = 'button'; nav.id = 'nav-admin'; nav.dataset.nav = 'admin';
+    nav.innerHTML = '<span class="nav-ico">👑</span>Admin';
+    const profile = $('#bottom-nav [data-nav="profile"]');
+    if (profile && bar.insertBefore) bar.insertBefore(nav, profile);
+    else if (bar.appendChild) bar.appendChild(nav);
+  }
+  nav.classList.remove('hidden');
+  nav.removeAttribute && nav.removeAttribute('hidden');
+  if (nav.style) nav.style.display = '';
+  nav.disabled = false;
+  return nav;
+}
+/* 1.0.14: OTA app.js may run on an old native index.html. Repair a missing
+   Admin page/nav instead of letting showPage() throw or silently bounce
+   home. The Admin page opens immediately; server verification happens after
+   it is visible, with a loading/error status and retry button on the page. */
+let adminPageEl = null, adminStatusEl = null, adminRetryEl = null;
+function ensureAdminPage() {
+  let page = $('#page-admin') || adminPageEl;
+  if (!page) {
+    if (!document.createElement) return null;
+    page = document.createElement('main');
+    page.id = 'page-admin'; page.className = 'page hidden';
+    page.innerHTML = '<h2>👑 Panèl Admin</h2>' +
+      '<div id="admin-tab-courses"><div id="admin-courses" class="course-list"></div></div>' +
+      '<div id="admin-tab-payments" class="hidden"><div id="admin-payments"></div></div>' +
+      '<div id="admin-manage" class="hidden"></div>';
+    const host = $('#screen-app') || document.body;
+    const nav = $('#bottom-nav');
+    if (host && nav && nav.parentNode === host && host.insertBefore) host.insertBefore(page, nav);
+    else if (host && host.appendChild) host.appendChild(page);
+  }
+  adminPageEl = page;
+  return page;
+}
+function ensureAdminStatus() {
+  const page = ensureAdminPage();
+  if (!page) return null;
+  let status = $('#admin-open-status') || adminStatusEl;
+  if (!status && document.createElement) {
+    status = document.createElement('div');
+    status.id = 'admin-open-status';
+    status.className = 'card admin-open-status hidden';
+    status.setAttribute && status.setAttribute('role', 'status');
+    if (page.insertBefore && page.firstChild) page.insertBefore(status, page.firstChild.nextSibling || null);
+    else if (page.appendChild) page.appendChild(status);
+  }
+  adminStatusEl = status;
+  let retry = $('#admin-open-retry') || adminRetryEl;
+  if (!retry && document.createElement) {
+    retry = document.createElement('button');
+    retry.type = 'button'; retry.id = 'admin-open-retry';
+    retry.className = 'btn primary admin-open-retry hidden';
+    retry.textContent = '🔄 Reeseye Admin nan';
+    if (page.appendChild) page.appendChild(retry);
+  }
+  adminRetryEl = retry;
+  return status;
+}
+function setAdminOpenStatus(text, showRetry) {
+  const status = ensureAdminStatus();
+  if (status) {
+    status.textContent = text || '';
+    status.classList.toggle('hidden', !text);
+  }
+  if (adminRetryEl) adminRetryEl.classList.toggle('hidden', !showRetry);
+  return status;
+}
+function setAdminLocked(locked) {
+  const page = ensureAdminPage();
+  if (page && page.classList) page.classList.toggle('admin-locked', !!locked);
+}
 /* [ota-start] */
-/* OTA (depi 1.0.6, bundle 1.0.12) : mise à jour anndan app la (san reenstale APK a).
+/* OTA (depi 1.0.6, bundle 1.0.15) : mise à jour anndan app la (san reenstale APK a).
    Sèvè a sèvi manifest + app.js/style.css ak SHA-256. App la tcheke lè l
    louvri epi lè admin nan antre, telechaje, verifye hash, sere bundle la
    nan IndexedDB, epi relanse. Sesyon an (token/user) rete nan localStorage,
@@ -108,7 +191,7 @@ async function otaCheck(manual) {
       if (manual || isAdmin()) toast('Nouvo vèsyon ' + manifest.version + ' mande yon nouvo APK (chanjman natif).');
       return decision;
     }
-    if (decision === 'pending') { location.reload(); return decision; }
+    if (decision === 'pending') { persistSessionBackup(); location.reload(); return decision; }
     if (decision !== 'download') return decision;
     const texts = {};
     for (const name of ['app.js', 'style.css']) {
@@ -125,7 +208,7 @@ async function otaCheck(manual) {
     await otaIdbPut('bundle:' + manifest.version, { version: manifest.version, appJs: texts['app.js'], styleCss: texts['style.css'], downloadedAt: Date.now() });
     localStorage.setItem('nevsacademy_ota_pending_version', JSON.stringify(manifest.version));
     toast('🔄 Mise à jour ' + manifest.version + ' telechaje. App la ap relanse, sesyon ou rete.');
-    setTimeout(() => location.reload(), 700);
+    persistSessionBackup(); setTimeout(() => location.reload(), 700);
     return 'downloaded';
   } catch (e) { return 'error'; }
   finally { otaBusy = false; }
@@ -190,14 +273,14 @@ function findFinalExam(sessions) {
 /* ---------- mesaj / busy ---------- */
 let toastTimer = null;
 function toast(msg) {
-  const t = $('#toast'); t.textContent = msg; t.classList.remove('hidden');
+  const t = $('#toast'); if (!t) return; t.textContent = msg; t.classList.remove('hidden');
   clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.add('hidden'), 3800);
 }
 function busy(on, msg) {
-  $('#busy').classList.toggle('hidden', !on);
-  if (msg) $('#busy-msg').textContent = msg;
+  const box = $('#busy'); if (box) box.classList.toggle('hidden', !on);
+  const label = $('#busy-msg'); if (msg && label) label.textContent = msg;
 }
-function showError(el, msg) { el.textContent = msg || ''; el.classList.toggle('hidden', !msg); }
+function showError(el, msg) { if (!el) return; el.textContent = msg || ''; el.classList.toggle('hidden', !msg); }
 
 /* Erè sèvè -> mesaj kreyòl klè (yon kont pa telefòn/email, kòd, elatriye). */
 function creoleError(err, fallback) {
@@ -224,7 +307,7 @@ function creoleError(err, fallback) {
   if (/nom_prenom_required/.test(low)) return 'Ekri Non ou ak Prenon ou.';
   if (/proof_must_be_image|invalid_or_too_large_proof/.test(low)) return 'Prèv peman an dwe yon foto (imaj) ki pa twò gwo. Chwazi yon lòt foto.';
   if (/certificate_not_available/.test(low)) return 'Sètifika a ap disponib lè w pase egzamen final la.';
-  if (/unauthorized|login_required|admin_only|forbidden|401|403/.test(low)) return 'Sesyon an ekspire oswa ou pa gen dwa fè sa. Rekonekte.';
+  if (/unauthorized|login_required|admin_only|forbidden|401|403/.test(low)) return 'Sèvè a poko reponn pou sesyon an. Ou rete konekte; reeseye nan yon ti moman.';
   if (/too (large|big)|file_too_large|413/.test(low)) return 'Fichye a twò gwo. Eseye yon fichye ki pi piti.';
   if (/failed to fetch|network|load failed/.test(low)) return 'Pa gen koneksyon ak sèvè a. Tcheke entènèt ou epi reeseye.';
   // Kòd erè sèvè an anglè (snake_case) pa dwe parèt jan l ye a bay elèv la.
@@ -238,16 +321,17 @@ async function api(path, opts = {}) {
   if (token) headers.Authorization = 'Bearer ' + token;
   let res;
   const ctrl = window.AbortController ? new AbortController() : null;
-  const timer = ctrl ? setTimeout(() => ctrl.abort(), 45000) : null;
+  const timer = ctrl ? setTimeout(() => ctrl.abort(), opts.timeoutMs || 45000) : null;
   try {
     res = await fetch(serverUrl() + path, { method: opts.method || 'GET', headers, body: opts.body ? JSON.stringify(opts.body) : undefined, signal: ctrl ? ctrl.signal : undefined });
   } catch (e) { throw new Error('network'); }
   finally { if (timer) clearTimeout(timer); }
   let data = {};
   try { data = await res.json(); } catch (e) { /* repons vid */ }
-  if (res.status === 401 && token && !path.startsWith('/auth/login') && !path.startsWith('/auth/register') && !path.startsWith('/auth/verify') && path !== '/me' && path !== '/me/activate-admin') {
-    // Sesyon ekspire : retounen nan koneksyon (se pa bouton retou a ki fè sa).
-    clearSession(); showAuth('login');
+  if (res.status === 401 && token && !path.startsWith('/auth/login') && !path.startsWith('/auth/register') && !path.startsWith('/auth/verify')) {
+    // 1.0.15: a 401 NEVER logs the person out locally. The session is
+    // permanent; keep token+identity, stay in the app, and let the caller
+    // retry /me + /auth/refresh. Only explicit Dekonekte/delete clears it.
     const e401 = new Error('unauthorized'); e401.status = 401; e401.data = data; throw e401;
   }
   if (!res.ok || data.ok === false) { const err = new Error(data.error || data.message || ('Erè sèvè (' + res.status + ')')); err.data = data; err.status = res.status; throw err; }
@@ -289,27 +373,96 @@ function fileToBase64(file, onProgress) {
 }
 
 /* ---------- sesyon ---------- */
+/* [permanent-session-start] */
+// 1.0.15: once connected, the session stays open forever. It is mirrored in
+// localStorage (primary + backup) AND IndexedDB, so closing the app, an OTA
+// reload, or clearing one store never asks the person to reconnect. Only an
+// explicit Dekonekte / delete-account clears every copy.
+function sessionDb() {
+  return new Promise((resolve, reject) => {
+    if (!window.indexedDB) return reject(new Error('no idb'));
+    const req = indexedDB.open('nevs_academy_session', 1);
+    req.onupgradeneeded = () => req.result.createObjectStore('session');
+    req.onsuccess = () => resolve(req.result); req.onerror = () => reject(req.error);
+  });
+}
+async function sessionIdbPut(value) {
+  const db = await sessionDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction('session', 'readwrite');
+    if (value) tx.objectStore('session').put(value, 'current'); else tx.objectStore('session').delete('current');
+    tx.oncomplete = () => { db.close(); resolve(); }; tx.onerror = () => { db.close(); reject(tx.error); };
+  });
+}
+async function sessionIdbGet() {
+  const db = await sessionDb();
+  return new Promise((resolve, reject) => {
+    const req = db.transaction('session', 'readonly').objectStore('session').get('current');
+    req.onsuccess = () => { db.close(); resolve(req.result || null); };
+    req.onerror = () => { db.close(); reject(req.error); };
+  });
+}
+function persistSessionBackup(user) {
+  if (!token) return;
+  const u = normalizeSessionUser(user || (me && me.user) || {});
+  try {
+    localStorage.setItem(LS.token, token); localStorage.setItem(LS.tokenBackup, token);
+    if (u && (u.phone || u.email || u.nom || u.prenom)) {
+      localStorage.setItem(LS.user, JSON.stringify(u)); localStorage.setItem(LS.userBackup, JSON.stringify(u));
+    }
+    localStorage.setItem(LS.sessionSavedAt, String(Date.now()));
+  } catch (e) {}
+  sessionIdbPut({ token, user: u, savedAt: Date.now() }).catch(() => {});
+}
+async function restoreSessionBackup() {
+  if (token) { persistSessionBackup(); return true; }
+  try {
+    const saved = await sessionIdbGet();
+    if (saved && saved.token) {
+      token = saved.token;
+      try {
+        localStorage.setItem(LS.token, token); localStorage.setItem(LS.tokenBackup, token);
+        if (saved.user) { localStorage.setItem(LS.user, JSON.stringify(saved.user)); localStorage.setItem(LS.userBackup, JSON.stringify(saved.user)); }
+      } catch (e) {}
+      return true;
+    }
+  } catch (e) {}
+  return false;
+}
 function saveSession(tok, user) {
-  token = tok; localStorage.setItem(LS.token, tok);
-  if (user) localStorage.setItem(LS.user, JSON.stringify(normalizeSessionUser(user)));
+  token = tok;
+  if (user) { try { localStorage.setItem(LS.user, JSON.stringify(normalizeSessionUser(user))); } catch (e) {} }
+  persistSessionBackup(user);
 }
 function clearSession() {
+  // Explicit logout/delete ONLY. Never call this for 401/network/OTA/close.
   token = ''; me = null;
-  localStorage.removeItem(LS.token); localStorage.removeItem(LS.user);
+  try {
+    localStorage.removeItem(LS.token); localStorage.removeItem(LS.user);
+    localStorage.removeItem(LS.tokenBackup); localStorage.removeItem(LS.userBackup);
+    localStorage.removeItem(LS.sessionSavedAt); localStorage.removeItem(LS.sessionRefreshAt);
+  } catch (e) {}
+  sessionIdbPut(null).catch(() => {});
   document.documentElement.classList.remove('has-session');
 }
+/* [permanent-session-end] */
 
 /* ---------- navigasyon paj ---------- */
 const PAGES = ['home', 'mycourses', 'course', 'admin', 'profile'];
 function showPage(page, push = true) {
-  if (page === 'admin' && !isAdmin()) page = 'home';
+  ensureAdminNav();
+  if (page === 'admin') { ensureAdminPage(); ensureAdminStatus(); }
+  if (!PAGES.includes(page)) page = 'home';
   if (push && page !== currentPage) pageHistory.push(currentPage);
   currentPage = page;
-  PAGES.forEach(p => $('#page-' + p).classList.toggle('hidden', p !== page));
-  $$('#bottom-nav button').forEach(b => b.classList.toggle('active',
-    b.dataset.nav === page || (page === 'course' && b.dataset.nav === 'home')));
+  PAGES.forEach(p => {
+    const el = p === 'admin' ? ensureAdminPage() : $('#page-' + p);
+    if (el && el.classList) el.classList.toggle('hidden', p !== page);
+  });
+  $$('#bottom-nav button').forEach(b => b.classList && b.classList.toggle('active',
+    b.dataset && (b.dataset.nav === page || (page === 'course' && b.dataset.nav === 'home'))));
   window.scrollTo(0, 0);
-  // 1.0.12: opening Profil always re-reads /me so an empty/stale cached
+  // 1.0.13: opening Profil always re-reads /me so an empty/stale cached
   // user (Telf — / Email —) is replaced by the server identity.
   if (page === 'profile' && token) refreshSessionUser('profile').catch(() => {});
 }
@@ -354,7 +507,7 @@ function setupBackButton() {
 
 /* ---------- overlay ---------- */
 function openOverlay(html) { $('#overlay-content').innerHTML = html; $('#overlay').classList.remove('hidden'); }
-function closeOverlay() { $('#overlay').classList.add('hidden'); $('#overlay-content').innerHTML = ''; }
+function closeOverlay() { const o = $('#overlay'); if (o) o.classList.add('hidden'); const c = $('#overlay-content'); if (c) c.innerHTML = ''; }
 
 /* ================= AUTH ================= */
 /* 1.0.12: visible Mise à jour button on inscription/login page. Created by
@@ -1017,8 +1170,8 @@ function closeManage() {
   manageCourseId = null;
   manageSessions = [];
   editingSessionId = null;
-  $('#admin-manage').classList.add('hidden');
-  $('#admin-tab-courses').classList.remove('hidden');
+  const manage = $('#admin-manage'); if (manage) manage.classList.add('hidden');
+  const coursesTab = $('#admin-tab-courses'); if (coursesTab) coursesTab.classList.remove('hidden');
 }
 /* Chaje detay kou a (sesyon + leson + devwa/egzamen) pou panèl admin nan. */
 async function loadManageCourse(id, preferredSelects) {
@@ -1404,19 +1557,25 @@ async function decidePayment(id, approve) {
 
 /* ================= PWOFL / PARAMÈT ================= */
 function renderProfile() {
+  ensureAdminNav();
   const u = normalizeSessionUser((me && me.user) || {});
-  // 1.0.12: empty cached identity -> fetch /me and re-render with real data.
-  if (token && (!u.phone || !u.email) && !sessionRefreshPromise && Date.now() - lastSessionRefreshAt > 10000)
-    refreshSessionUser('profile-render').then(() => { if (currentPage === 'profile') renderProfile(); }).catch(() => {});
-  $('#profile-name').textContent = myName() || 'Elèv';
-  // Always show the exact account identity (1.0.12) so the owner can see why
-  // Admin is/isn't showing: Telf + Email lines, never hidden.
-  $('#profile-contact').innerHTML =
-    '<div>Telf : <strong>' + esc(u.phone || '—') + '</strong></div>' +
-    '<div>Email : <strong>' + esc(u.email || '—') + '</strong></div>';
-  $('#profile-role').innerHTML = isAdmin() ? '<span class="admin-badge">👑 Admin</span> NEVS DIGITAL ACADEMY' : '🎓 Elèv NEVS DIGITAL ACADEMY';
+  const identityMissing = !u.phone || !u.email;
+  // 1.0.13: profile identity is mandatory from /me. Never render a blank
+  // identity card (screenshot): show loading/error text and refresh /me.
+  if (token && identityMissing && !sessionRefreshPromise && Date.now() - lastSessionRefreshAt > 2000)
+    refreshSessionUser('profile-render').then(() => { if (currentPage === 'profile') renderProfile(); })
+      .catch(() => { if (currentPage === 'profile') renderProfile(); });
+  $('#profile-name').textContent = myName() || (identityMissing ? 'N ap chaje kont ou...' : 'Elèv');
+  $('#profile-contact').innerHTML = identityMissing
+    ? '<div><strong>N ap chaje idantite kont la...</strong></div>' +
+      '<div>Si l pa parèt, peze Admin anba a oswa dekonekte epi rekonekte.</div>'
+    : '<div>Telf : <strong>' + esc(u.phone) + '</strong></div>' +
+      '<div>Email : <strong>' + esc(u.email) + '</strong></div>';
+  $('#profile-role').innerHTML = identityMissing
+    ? 'NEVS DIGITAL ACADEMY'
+    : (isAdmin() ? '<span class="admin-badge">👑 Admin</span> NEVS DIGITAL ACADEMY' : '🎓 Elèv NEVS DIGITAL ACADEMY');
   const badge = $('#top-admin-badge'); if (badge) badge.classList.toggle('hidden', !isAdmin());
-  const nav = $('#nav-admin'); if (nav) nav.classList.toggle('hidden', !isAdmin());
+  ensureAdminNav();
   // 'Aktive kont Admin' (created by OTA app.js, no index.html change needed):
   // shown to non-admin sessions; server promotes only canonical owner phone/email.
   let zone = $('#admin-activate-zone');
@@ -1436,43 +1595,82 @@ function renderProfile() {
     const btn = $('#btn-activate-admin');
     if (btn) btn.addEventListener('click', activateAdmin);
   }
-  $('#settings-server').value = serverUrl();
-  $('#settings-version').textContent = APP_VERSION;
+  const settingsServer = $('#settings-server'); if (settingsServer) settingsServer.value = serverUrl();
+  const settingsVersion = $('#settings-version'); if (settingsVersion) settingsVersion.textContent = APP_VERSION;
 }
-async function activateAdmin() {
-  const msg = $('#admin-activate-msg');
-  busy(true, 'N ap aktive kont Admin nan...');
-  try {
-    // 1.0.12: never trust the cached user (it may be empty: Telf — / Email —).
-    // Always GET /me with the token first and replace the session user.
-    await refreshSessionUser('activate');
-    if (!token) return; // invalid token: refresh already sent us to login
-    if (isAdmin()) {
+let adminOpenPromise = null;
+async function activateAdmin() { return openAdminTab(); }
+async function openAdminTab() {
+  // 1.0.14: open Admin FIRST, synchronously. Previously this awaited /me and
+  // activate-admin behind a full-screen busy overlay (up to 45s each), so a
+  // slow/sleeping server made the Admin tab look dead while other tabs opened.
+  ensureAdminNav(); ensureAdminPage(); ensureAdminStatus();
+  try { closeOverlay(); } catch (e) {}
+  busy(false);
+  const alreadyAdmin = isAdmin();
+  setAdminLocked(!alreadyAdmin);
+  setAdminOpenStatus(alreadyAdmin
+    ? '👑 Panèl Admin louvri. N ap verifye kont la...'
+    : '👑 Panèl Admin louvri. N ap verifye si kont sa a se kont Admin nan...', false);
+  showPage('admin');
+  if (adminOpenPromise) return adminOpenPromise;
+  adminOpenPromise = (async () => {
+    try {
+      if (!token) {
+        setAdminLocked(true);
+        setAdminOpenStatus('Ou pa konekte. Konekte ak 33257736 / ' + OWNER_ADMIN_EMAIL + ' pou w antre nan Admin.', true);
+        toast('Konekte ak kont Admin nan anvan.');
+        return;
+      }
+      await refreshSessionUser('activate', 15000);
+      if (!token) {
+        setAdminLocked(true);
+        setAdminOpenStatus('Ou rete konekte. Sèvè a poko reponn; peze Reeseye Admin nan.', true);
+        return;
+      }
+      const data = await api('/me/activate-admin', { method: 'POST', body: {}, timeoutMs: 15000 });
+      applySessionUser(data.user || data, true);
+      setAdminLocked(false);
+      setAdminOpenStatus('👑 Kont Admin aktive ✅', false);
+      setTimeout(() => { if (currentPage === 'admin' && isAdmin()) setAdminOpenStatus('', false); }, 2500);
       toast('👑 Kont Admin aktive ! Byenveni, RICKS.');
       pageHistory = []; showPage('admin', false);
-      closeManage(); loadAdminPayments().catch(() => {}); loadCourses().catch(() => {});
-      return;
-    }
-    const data = await api('/me/activate-admin', { method: 'POST', body: {} });
-    applySessionUser(data.user || data, true);
-    toast('👑 Kont Admin aktive ! Byenveni, RICKS.');
-    pageHistory = []; showPage('admin', false);
-    closeManage(); loadAdminPayments().catch(() => {}); loadCourses().catch(() => {});
-  } catch (e) {
-    if (e && e.status === 401) { clearSession(); showAuth('login'); toast('Sesyon an ekspire. Rekonekte ak 33257736 / ' + OWNER_ADMIN_EMAIL + '.'); return; }
-    // Identity for the message comes from the server (error payload, else a
-    // fresh /me), never from an empty cached user.
-    let acct = (e && e.data && (e.data.user || e.data.account)) || null;
-    if (!acct || (!acct.phone && !acct.email)) {
-      try { await refreshSessionUser('activate-error'); acct = (me && me.user) || acct; } catch (e2) { if (!token) return; }
-    }
-    acct = acct || {};
-    const text = 'Kont sa a pa kont Admin nan. Telf kont la : ' + (acct.phone || '—') +
-      ' • Email kont la : ' + (acct.email || '—') +
-      '. Dekonekte epi konekte ak 33257736 / ' + OWNER_ADMIN_EMAIL + '.';
-    if (msg) { msg.textContent = text; msg.classList.remove('hidden'); }
-    toast(text);
-  } finally { busy(false); }
+      try { closeManage(); } catch (e) {}
+      loadAdminPayments().catch(() => {}); loadCourses().catch(() => {});
+    } catch (e) {
+      if (e && e.status === 401) {
+        // Keep the permanent session; server may be restarting/sleeping.
+        setAdminLocked(!(alreadyAdmin || isAdmin()));
+        setAdminOpenStatus('Ou rete konekte. Sèvè a poko reponn pou verifikasyon Admin nan; peze Reeseye Admin nan.', true);
+        toast('Ou rete konekte. Reeseye Admin nan nan yon ti moman.');
+        return;
+      }
+      let acct = (e && e.data && (e.data.user || e.data.account)) || null;
+      if ((!acct || (!acct.phone && !acct.email)) && token) {
+        try { await refreshSessionUser('activate-error', 10000); acct = (me && me.user) || acct; } catch (e2) { if (!token) return; }
+      }
+      acct = acct || {};
+      const text = (e && e.status === 403)
+        ? 'Kont sa a pa kont Admin nan. Telf kont la : ' + (acct.phone || 'pa parèt') +
+          ' • Email kont la : ' + (acct.email || 'pa parèt') +
+          '. Dekonekte epi konekte ak 33257736 / ' + OWNER_ADMIN_EMAIL + '.'
+        : (alreadyAdmin || isAdmin())
+          ? 'Panèl Admin nan louvri, men sèvè a pa reponn pou verifikasyon an. Tcheke entènèt ou epi peze Reeseye.'
+          : 'Nou pa ka verifye kont Admin nan kounye a. Sèvè a ka ap dòmi oswa entènèt la fèb. Peze Reeseye Admin nan.';
+      setAdminLocked(!(alreadyAdmin || isAdmin()));
+      setAdminOpenStatus(text, true);
+      const msg = $('#admin-activate-msg');
+      if (msg) { msg.textContent = text; msg.classList.remove('hidden'); }
+      toast(text);
+      // Stay on the Admin page with the visible message/retry: never bounce
+      // silently to Akèy/Profil (that was the reported "Admin pa ouvri").
+      if (currentPage !== 'admin') showPage('admin', false);
+      try { renderProfile(); } catch (e3) {}
+      const msg2 = $('#admin-activate-msg');
+      if (msg2) { msg2.textContent = text; msg2.classList.remove('hidden'); }
+    } finally { busy(false); adminOpenPromise = null; }
+  })();
+  return adminOpenPromise;
 }
 async function checkUpdate() {
   const msg = $('#settings-update-msg');
@@ -1514,27 +1712,28 @@ function applySessionUser(user, serverIsAdmin) {
   const u = normalizeSessionUser(user || {});
   if (serverIsAdmin) { u.isAdmin = true; u.role = 'admin'; }
   me = { user: u, isAdmin: !!u.isAdmin };
-  localStorage.setItem(LS.user, JSON.stringify(u));
-  $('#top-student').textContent = myName();
-  $('#nav-admin').classList.toggle('hidden', !isAdmin());
+  try { localStorage.setItem(LS.user, JSON.stringify(u)); } catch (e) {}
+  persistSessionBackup(u);
+  const topStudent = $('#top-student'); if (topStudent) topStudent.textContent = myName();
+  ensureAdminNav();
   const badge = $('#top-admin-badge'); if (badge) badge.classList.toggle('hidden', !isAdmin());
   renderProfile();
   return me;
 }
 /* [session-refresh-start] */
-// 1.0.12: the cached user can be empty/stale (profile showed Elèv,
+// 1.0.13: the cached user can be empty/stale (profile showed Elèv,
 // Telf — / Email — and activate-admin answered from that empty cache).
 // refreshSessionUser ALWAYS GETs /me with the token and REPLACES the
-// session user with the server identity. Invalid token (401) clears the
-// session and returns to login; a network error keeps the cached session.
+// session user with the server identity. 1.0.15: 401/network NEVER clears
+// the permanent session or returns to login; only explicit logout does.
 let sessionRefreshPromise = null, lastSessionRefreshAt = 0;
-async function refreshSessionUser(reason) {
+async function refreshSessionUser(reason, timeoutMs) {
   if (!token) return null;
   if (sessionRefreshPromise) return sessionRefreshPromise;
   lastSessionRefreshAt = Date.now();
   sessionRefreshPromise = (async () => {
     try {
-      const data = await api('/me');
+      const data = await api('/me', { timeoutMs: timeoutMs || 45000 });
       const serverUser = data.user || data;
       // Replace, don't merge with the empty cache; top-level phone/email/
       // role from the server win if user object is partial.
@@ -1542,13 +1741,26 @@ async function refreshSessionUser(reason) {
         phone: serverUser.phone || data.phone, email: serverUser.email || data.email,
         role: serverUser.role || data.role };
       applySessionUser(merged, !!(data.isAdmin || serverUser.isAdmin));
+      // Long-lived refresh: rotate at most once/day. Server keeps the old
+      // token valid too, so a lost refresh response can never log anyone out.
+      const lastRefresh = Number(localStorage.getItem(LS.sessionRefreshAt) || 0);
+      if (Date.now() - lastRefresh > 24 * 60 * 60 * 1000) {
+        try {
+          const refreshed = await api('/auth/refresh', { method: 'POST', body: {}, timeoutMs: timeoutMs || 45000 });
+          if (refreshed && refreshed.token) {
+            saveSession(refreshed.token, refreshed.user || merged);
+            localStorage.setItem(LS.sessionRefreshAt, String(Date.now()));
+            applySessionUser(refreshed.user || merged, !!(refreshed.isAdmin || data.isAdmin));
+          }
+        } catch (e2) { /* keep current permanent token */ }
+      }
       return me;
     } catch (e) {
       if (e && e.status === 401) {
-        clearSession(); courses = []; currentCourse = null; pageHistory = [];
-        showAuth('login');
-        toast('Sesyon an ekspire. Rekonekte ak nimewo ak email ou.');
-        return null;
+        // Permanent session: do not clear, do not show login. Keep cached
+        // identity in the app and retry on next open/Admin/profile.
+        persistSessionBackup();
+        return me;
       }
       throw e;
     } finally { sessionRefreshPromise = null; }
@@ -1557,6 +1769,7 @@ async function refreshSessionUser(reason) {
 }
 /* [session-refresh-end] */
 async function enterApp() {
+  ensureAdminNav();
   $('#screen-auth').classList.add('hidden');
   $('#screen-app').classList.remove('hidden');
   document.documentElement.classList.add('has-session');
@@ -1570,9 +1783,9 @@ async function enterApp() {
     await refreshSessionUser('boot');
   } catch (e) {
     if (!cached) applySessionUser({});
-    if (token) toast('Sèvè a pa reponn kounye a. Tcheke entènèt ou.');
+    if (token) toast('Ou rete konekte. Sèvè a pa reponn kounye a; n ap reeseye.');
   }
-  if (!token) return; // invalid token: already back on login
+  if (!token) return; // no saved session at all
   renderProfile();
   pageHistory = [];
   showPage(landingPageForUser(me && me.user), false);
@@ -1611,15 +1824,23 @@ function bindUI() {
   // Sekou : delegasyon sou document (capture) pou bouton auth yo, menm si
   // branche dirèk la ta rate. preventDefault evite doub aksyon.
   document.addEventListener('click', e => {
+    const adminNav = e.target && e.target.closest ? e.target.closest('#nav-admin,#admin-open-retry') : null;
+    if (adminNav) {
+      e.preventDefault(); e.stopPropagation();
+      ensureAdminNav();
+      openAdminTab();
+      return;
+    }
     const t = e.target && e.target.closest ? e.target.closest('#auth-toggle,#auth-submit,#auth-verify,#auth-resend,#auth-back,#auth-update') : null;
     if (!t) return;
     e.preventDefault(); e.stopPropagation();
     handleAuthClick(t.id);
   }, true);
   on($('#auth-code-input'), 'keydown', e => { if (e.key === 'Enter') verifyCode(); });
+  ensureAdminNav(); ensureAdminPage(); ensureAdminStatus();
   $$('#bottom-nav button').forEach(b => on(b, 'click', () => {
     const page = b.dataset.nav;
-    if (page === 'admin') { closeManage(); loadAdminPayments(); }
+    if (page === 'admin') { openAdminTab(); return; }
     showPage(page);
   }));
   on($('#course-back'), 'click', goBackPage);
@@ -1632,9 +1853,9 @@ function bindUI() {
   $$('.admin-tabs button').forEach(b => on(b, 'click', () => {
     $$('.admin-tabs button').forEach(x => x.classList.toggle('active', x === b));
     const tab = b.dataset.adminTab;
-    $('#admin-manage').classList.add('hidden');
-    $('#admin-tab-courses').classList.toggle('hidden', tab !== 'courses');
-    $('#admin-tab-payments').classList.toggle('hidden', tab !== 'payments');
+    const manage = $('#admin-manage'); if (manage) manage.classList.add('hidden');
+    const coursesTab = $('#admin-tab-courses'); if (coursesTab) coursesTab.classList.toggle('hidden', tab !== 'courses');
+    const paymentsTab = $('#admin-tab-payments'); if (paymentsTab) paymentsTab.classList.toggle('hidden', tab !== 'payments');
     if (tab === 'payments') loadAdminPayments();
   }));
   on($('#admin-course-save'), 'click', saveCourse);
@@ -1662,13 +1883,17 @@ function bootApp() {
   if (appBooted) return;
   if (!document.getElementById('auth-submit')) return; // DOM poko pare
   appBooted = true;
+  ensureAdminNav(); ensureAdminPage(); ensureAdminStatus();
   try { bindUI(); } catch (e) { uiBound = false; try { bindUI(); } catch (e2) {} }
   try { setupBackButton(); } catch (e) {}
   // Overlay/busy pa dwe janm bloke ekran auth la lè app la louvri.
   try { closeOverlay(); busy(false); } catch (e) {}
   setTimeout(() => otaCheck(false), 1200); // tcheke mise à jour lè app la louvri
-  if (token) enterApp();       // sesyon ki rete : admin -> Admin, elèv -> Akèy
-  else showAuth(pendingAuth ? pendingAuth.mode : 'register');
+  if (token) enterApp();       // sesyon pèmanan : admin -> Admin, elèv -> Akèy
+  else {
+    showAuth(pendingAuth ? pendingAuth.mode : 'register');
+    restoreSessionBackup().then(restored => { if (restored && token) enterApp(); }).catch(() => {});
+  }
 }
 /* [boot-start] */
 if (document.readyState === 'loading' && !document.getElementById('auth-submit')) {
