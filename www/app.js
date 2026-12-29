@@ -1,8 +1,8 @@
 'use strict';
-/* NEVS DIGITAL ACADEMY v1.0.56 — lekòl anliy (Capacitor Android + web).
+/* NEVS DIGITAL ACADEMY v1.0.57 — lekòl anliy (Capacitor Android + web).
    Enskripsyon/koneksyon ak kòd email, kou videyo/dokiman, peman NatCash
    ak prèv foto, devwa, egzamen final, sètifika, panèl admin. UI an kreyòl. */
-const APP_VERSION = '1.0.56';
+const APP_VERSION = '1.0.57';
 const DEFAULT_SERVER_URL = 'https://nevs-academy-server-production.up.railway.app';
 /* 1.0.56: sèvè a deplase sou Railway (Render sispann). */
 try { if ((localStorage.getItem('nevsacademy_server')||'').replace(/\/+$/,'') === 'https://nevs-academy-server.onrender.com') localStorage.setItem('nevsacademy_server', DEFAULT_SERVER_URL); } catch (e) {}
@@ -1162,10 +1162,16 @@ const priceHTG = p => (Number(p) || 0).toLocaleString('fr-FR') + ' HTG';
 
 function courseCard(c, adminActions) {
   const st = statusInfo(c);
+  // 1.0.57: detay kou a sou kat Akèy la — sesyon, videyo, sètifika.
+  const details = [];
+  if (c.sessionsCount) details.push('📚 ' + c.sessionsCount + ' sesyon');
+  if (c.videosCount) details.push('🎬 ' + c.videosCount + ' videyo');
+  if (c.certificateMinAverage) details.push('🎓 Sètifika: minimòm ' + c.certificateMinAverage + '%');
   return `<div class="course-card" data-course="${esc(c.id)}" role="button" tabindex="0">
-    ${c.coverUrl ? `<img class="course-cover" src="${esc(absUrl(c.coverUrl))}" alt="">` : ''}
+    ${c.coverUrl ? `<img class="course-cover" src="${esc(absUrl(c.coverUrl))}" alt="${esc(c.title)}" loading="lazy">` : ''}
     <h3>${esc(c.title)}</h3>
     <p>${esc(c.description || '')}</p>
+    ${details.length ? `<div class="course-details">${details.map(esc).join(' • ')}</div>` : ''}
     <div class="course-meta"><span class="price">${priceHTG(c.priceHtg ?? c.price)}</span>
     <span class="status ${st.key}">${st.label}</span></div>
     ${adminActions || ''}
