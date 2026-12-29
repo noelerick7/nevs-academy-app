@@ -4,7 +4,7 @@ Lekòl anliy NEVS DIGITAL ACADEMY : elèv yo enskri, peye kou yo ak NatCash,
 swiv leson videyo/dokiman, fè devwa ak egzamen final, epi telechaje sètifika yo.
 Tout entèfas la an **kreyòl ayisyen**.
 
-- **appId** : `com.ricks.nevsacademy` · **Vèsyon** : 1.0.0
+- **appId** : `com.ricks.nevsacademy` · **Vèsyon** : 1.0.56
 - **Sèvè pa defo** : `https://nevs-academy-server.onrender.com`
   (ou ka chanje l nan app la : **Profil-Paramèt → Adrès sèvè a**)
 
@@ -14,7 +14,7 @@ Tout entèfas la an **kreyòl ayisyen**.
 - **Enskripsyon** : Non, Prenon, Telefòn (`+509` pa defo), Email → kòd verifikasyon
   6 chif sou email la. Si w kite app la pandan w ap tann kòd la, ekran kòd la
   rete la lè w retounen. **« Mwen gen kont deja »** pou konekte (telefòn/email + kòd).
-  Yon sèl kont pa nimewo telefòn ak pa email — erè yo parèt an kreyòl.
+  Bouton **🔄 Mise à jour** vizib sou paj enskripsyon/koneksyon an pou tcheke/aplike OTA san reenstale. Yon sèl kont pa nimewo telefòn ak pa email — erè yo parèt an kreyòl.
 - **Sesyon an rete** : app la louvri dirèkteman sou Akèy si w deja konekte.
   Dekonekte nan Profil-Paramèt sèlman.
 - **Akèy** : non elèv la anlè (Non Prenon), logo, lis kou yo youn anba lòt
@@ -33,6 +33,11 @@ Tout entèfas la an **kreyòl ayisyen**.
   nan app la sou Akèy — li pa janm dekonekte w.
 
 ### Admin (👑, si sèvè a di `isAdmin`)
+- **Koneksyon Admin anndan panèl la** : si w poko konekte kòm Admin (oswa kont
+  la se pa kont pwopriyetè a), Panèl Admin nan montre yon fòmilè koneksyon
+  anndan l menm, ak telefòn/email pwopriyetè a deja ekri : **Voye kòd la sou
+  email mwen** → ekri kòd 6 chif la → **Verifye epi antre nan Admin** debloke
+  panèl la, epi sesyon an rete konekte pou tout tan.
 - **Kreye yon kou** (tit, pri HTG, deskripsyon), **Modifye** / efase chak kou.
 - Nan chak kou : **ajoute videyo** soti nan galri telefòn ou (ak ba pwogrè),
   **ajoute dokiman**, **kreye devwa** ak **egzamen final** (kesyon MCQ ak chwa +
@@ -48,21 +53,23 @@ dekonekte, efase kont (si sèvè a sipòte l).
 
 ```
 www/index.html · www/app.js · www/style.css · www/logo.png   (app la)
-resources/icon.png (1024) · resources/splash.png (2048)      (logo navy/lò)
-scripts/make_logo.py                                         (jenere logo a ak PIL)
+resources/icon.png (1024) · resources/splash.png (2048)      (logo ofisyèl)
+scripts/make_logo.py                                         (trete logo sous la ak PIL)
 capacitor.config.json · package.json
 .github/workflows/build-apk.yml                              (build APK sou GitHub)
 test-app.js                                                  (tès : node test-app.js)
 ```
 
-Logo a desine ak Python PIL (chapo gradyasyon lò sou liv ouvè, navy/lò) —
-`python3 scripts/make_logo.py` rejenere l. Pa gen imaj ekstèn.
+Logo a se logo ofisyèl pwopriyetè a bay (NEVS DIGITAL ACADEMY, « Aprann •
+Aplike • Reyisi »). Li parèt nan ikòn app la, splash la, ekran koneksyon an,
+header a, pwofil la ak sou sètifika a. Pou rejenere fichye yo soti nan logo
+sous la : `python3 scripts/make_logo.py <chemen-logo-sous>`.
 
 ## Build APK
 
 Workflow GitHub Actions la (`.github/workflows/build-apk.yml`, deklanche manyèlman)
 enstale Capacitor, ajoute platfòm Android la, jenere ikòn yo soti nan logo a,
-epi build APK a (`NevsDigitalAcademy.apk`, release `v1.0.0`).
+epi build APK a (`NevsDigitalAcademy.apk`, release `v1.0.56`).
 
 - Si sekrè siyati yo la (`NEVS_ACADEMY_KEYSTORE_B64`, `NEVS_ACADEMY_KEYSTORE_PASSWORD`,
   `NEVS_ACADEMY_KEY_ALIAS`, `NEVS_ACADEMY_KEY_PASSWORD` nan
@@ -102,3 +109,5 @@ Kesyon MCQ yo sove ak `correct` = tèks bon repons lan + `correctIndex`.
 node --check www/app.js
 node test-app.js
 ```
+## Mise à jour OTA (1.0.6)
+Depi 1.0.6, modifikasyon www (app.js/style.css) rive anndan app la san reenstale APK a : app la tcheke `/ota/manifest.json` lè l louvri epi lè admin nan antre, verifye SHA-256, sere bundle la, relanse, sesyon an rete. Sèlman chanjman natif Android (minNativeVersion pi wo) mande nouvo APK. Chak nouvo vèsyon OTA : monte vèsyon an, mete www/app.js+style.css nan `www-ota/` depo sèvè a, epi pibliye sèvè a.
