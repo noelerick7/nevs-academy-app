@@ -42,7 +42,7 @@
     </div>
     <button type="button" id="auth-update" class="btn gold auth-update">🔄 Mise à jour</button>
     <p id="auth-update-msg" class="auth-update-msg hidden"></p>
-    <p class="version">NEVS DIGITAL ACADEMY v1.0.15</p>
+    <p class="version">NEVS DIGITAL ACADEMY v1.0.56</p>
   </div>
 </section>
 
@@ -77,6 +77,19 @@
 
   <main id="page-admin" class="page hidden">
     <h2>👑 Panèl Admin</h2>
+    <div id="admin-login" class="card admin-login hidden">
+      <h3>👑 Konekte kòm Admin</h3>
+      <p class="muted">Ou poko konekte kòm Admin. Telefòn ak email ou deja ekri anba a : peze bouton an, n ap voye yon kòd 6 chif sou email ou, ekri kòd la, epi Panèl Admin nan ap debloke. Sesyon an ap rete konekte pou tout tan.</p>
+      <label>Nimewo telefòn Admin nan<input id="admin-login-phone" type="tel" inputmode="tel" autocomplete="tel" value="+50933257736"></label>
+      <label>Email Admin nan<input id="admin-login-email" type="email" inputmode="email" autocomplete="email" value="noelerick7@gmail.com"></label>
+      <button type="button" id="admin-login-send" class="btn gold big">📧 Voye kòd la sou email mwen</button>
+      <div id="admin-login-code-wrap" class="hidden">
+        <p id="admin-login-msg" class="muted"></p>
+        <label>Kòd 6 chif la (gade email ou)<input id="admin-login-code" class="code-input" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="------"></label>
+        <button type="button" id="admin-login-verify" class="btn primary big">👑 Verifye epi antre nan Admin</button>
+      </div>
+      <p id="admin-login-error" class="error hidden"></p>
+    </div>
     <div class="admin-tabs">
       <button data-admin-tab="courses" class="active">Kou yo</button>
       <button data-admin-tab="payments">Peman <span id="admin-pay-badge" class="badge hidden"></span></button>
@@ -86,6 +99,8 @@
         <h3 id="admin-course-form-title">Kreye yon kou</h3>
         <label>Tit kou a<input id="admin-course-title" placeholder="Egzanp : Enfòmatik debaz"></label>
         <label>Pri (HTG)<input id="admin-course-price" inputmode="decimal" placeholder="Egzanp : 1500"></label>
+        <label>Mwayèn minimòm pou sètifika (%)<input id="admin-course-cert-min" inputmode="numeric" value="70" placeholder="Egzanp : 70 (= 14/20)"></label>
+        <p class="muted">Sètifika a ap soti otomatikman sèlman si mwayèn final elèv la rive nan nivo sa a (70% = 14/20 pa defo). Ou ka chanje l nenpòt lè.</p>
         <label>Deskripsyon<textarea id="admin-course-desc" rows="3" placeholder="Kisa elèv la ap aprann..."></textarea></label>
         <p id="admin-course-error" class="error hidden"></p>
         <div class="row">
@@ -96,7 +111,7 @@
       <div id="admin-courses" class="course-list"></div>
     </div>
     <div id="admin-tab-payments" class="hidden">
-      <h3>Peman an atant validasyon</h3>
+      <h3>Peman kou yo — NatCash</h3>
       <div id="admin-payments"></div>
     </div>
     <div id="admin-manage" class="hidden"></div>
@@ -114,7 +129,7 @@
     </div>
     <div class="card">
       <h3>Paramèt</h3>
-      <label>Adrès sèvè a<input id="settings-server" inputmode="url" placeholder="https://nevs-academy-server.onrender.com"></label>
+      <label>Adrès sèvè a<input id="settings-server" inputmode="url" placeholder="https://nevs-academy-server-production.up.railway.app"></label>
       <div class="row">
         <button id="settings-save-server" class="btn">Sove sèvè a</button>
         <button id="settings-reset-server" class="btn ghost">Remèt pa defo</button>
@@ -132,7 +147,7 @@
   <nav id="bottom-nav">
     <button data-nav="home" class="active"><span class="nav-ico">🏠</span>Akèy</button>
     <button data-nav="mycourses"><span class="nav-ico">🎓</span>Kou mwen</button>
-    <button type="button" data-nav="admin" id="nav-admin"><span class="nav-ico">👑</span>Admin</button>
+    <button type="button" data-nav="admin" id="nav-admin" class="hidden" hidden aria-hidden="true"><span class="nav-ico">👑</span>Admin</button>
     <button data-nav="profile"><span class="nav-ico">⚙️</span>Profil-Paramèt</button>
   </nav>
 </section>
