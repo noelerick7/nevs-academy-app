@@ -4,7 +4,7 @@ Lekòl anliy NEVS DIGITAL ACADEMY : elèv yo enskri, peye kou yo ak NatCash,
 swiv leson videyo/dokiman, fè devwa ak egzamen final, epi telechaje sètifika yo.
 Tout entèfas la an **kreyòl ayisyen**.
 
-- **appId** : `com.ricks.nevsacademy` · **Vèsyon** : 1.0.56
+- **appId** : `com.ricks.nevsacademy` · **Vèsyon** : 1.0.57
 - **Sèvè pa defo** : `https://nevs-academy-server.onrender.com`
   (ou ka chanje l nan app la : **Profil-Paramèt → Adrès sèvè a**)
 
@@ -69,7 +69,7 @@ sous la : `python3 scripts/make_logo.py <chemen-logo-sous>`.
 
 Workflow GitHub Actions la (`.github/workflows/build-apk.yml`, deklanche manyèlman)
 enstale Capacitor, ajoute platfòm Android la, jenere ikòn yo soti nan logo a,
-epi build APK a (`NevsDigitalAcademy.apk`, release `v1.0.56`).
+epi build APK a (`NevsDigitalAcademy.apk`, release `v1.0.57`).
 
 - Si sekrè siyati yo la (`NEVS_ACADEMY_KEYSTORE_B64`, `NEVS_ACADEMY_KEYSTORE_PASSWORD`,
   `NEVS_ACADEMY_KEY_ALIAS`, `NEVS_ACADEMY_KEY_PASSWORD` nan

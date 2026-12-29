@@ -11,7 +11,7 @@ const ok = (name, cond) => { cond ? pass++ : fail++; console.log((cond ? 'PASS' 
 /* Konfigirasyon */
 ok('appId com.ricks.nevsacademy', cap.appId === 'com.ricks.nevsacademy');
 ok('appName NEVS DIGITAL ACADEMY', cap.appName === 'NEVS DIGITAL ACADEMY');
-ok('vèsyon 1.0.37 (package + app + html + workflow + README)', pkg.version === '1.0.56' && app.includes("APP_VERSION = '1.0.56'") && html.includes('v1.0.56') && wf.includes('v1.0.56') && wf.includes('versionCode 10056'));
+ok('vèsyon 1.0.37 (package + app + html + workflow + README)', pkg.version === '1.0.57' && app.includes("APP_VERSION = '1.0.57'") && html.includes('v1.0.57') && wf.includes('v1.0.57') && wf.includes('versionCode 10057'));
 ok('DEFAULT_SERVER_URL railway', app.includes("DEFAULT_SERVER_URL = 'https://nevs-academy-server-production.up.railway.app'"));
 ok('logo/icon/splash egziste', ['www/logo.png', 'resources/icon.png', 'resources/splash.png']
   .every(f => fs.statSync(path.join(__dirname, f)).size > 1000));
@@ -242,7 +242,7 @@ ok('1.0.12 bouton kreye pa OTA si index ansyen', app.includes("document.createEl
 /* 1.0.16 : koneksyon Admin anndan panèl la (pa konekte / pa pwopriyetè) */
 {
   const readme = read('README.md');
-  ok('1.0.16 README vèsyon + koneksyon Admin anndan panèl', readme.includes('1.0.56') && readme.includes('Koneksyon Admin anndan panèl la'));
+  ok('1.0.16 README vèsyon + koneksyon Admin anndan panèl', readme.includes('1.0.57') && readme.includes('Koneksyon Admin anndan panèl la'));
   ok('1.0.16 fòmilè Admin nan index, prefilled pwopriyetè', html.includes('id="admin-login"') &&
     html.includes('id="admin-login-phone"') && html.includes('value="+50933257736"') &&
     html.includes('id="admin-login-email"') && html.includes('value="noelerick7@gmail.com"') &&
@@ -332,6 +332,7 @@ ok('1.0.55 si okenn token pa valab: fòmilè kòd Admin anndan panèl la, pa dek
 ok('1.0.55 sekans: dokiman lib + videyo sekansyèl + pwogrè videyo x/y', app.includes('lesson-locked') && app.includes('Pwogrè videyo yo') && app.includes('Fini videyo ki anvan an anvan w louvri sa a') && app.includes('Dokiman lib') && app.includes('yo pa obligatwa'));
 ok('1.0.55 videyo fini nan fen/95% + dokiman lib (paj wè opsyonèl, IntersectionObserver)', app.includes("addEventListener('ended'") && app.includes('95%') && app.includes('IntersectionObserver') && app.includes('/progress') && app.includes('ou pa oblije li l pou egzamen an'));
 ok('1.0.55 egzamen final bloke jiskaske tout videyo fini (dokiman pa konte)', app.includes('Egzamen final la bloke') && app.includes('fini tout videyo kou a anvan') && app.includes('seqLocked') && !app.includes('tout videyo ak dokiman'));
+ok('1.0.57 kat kou Akèy: imaj kouvèti + detay sesyon/videyo/sètifika', app.includes('course-cover') && app.includes('sessionsCount') && app.includes('videosCount') && app.includes('course-details') && app.includes('Sètifika: minimòm'));
 console.log(`\n${pass}/${pass + fail} PASS`);
 process.exit(fail ? 1 : 0);
 
@@ -341,6 +342,7 @@ ok('1.0.27 prèv multipart + montan/pri kou + nòt referans', app.includes("apiU
 ok('1.0.27 status peman klè + rezon rejte + filtè admin', app.includes('paymentStatusLabel') && app.includes('data-pay-filter') && app.includes('data-reject-note') && app.includes('duplicate_proof'));
 
 ok('1.0.31 gwo bouton foto prèv + preview + voye bay Admin vizib anvan aksè', app.includes('📸 Telechaje foto prèv peman an') && app.includes('proof-upload-btn') && app.includes('pay-proof-preview') && app.includes('📤 Voye foto prèv la bay Admin nan') && app.includes('proof-cta') && css.includes('.proof-upload-btn'));
+
 
 
 
